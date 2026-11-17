@@ -1,0 +1,111 @@
+"""The cascade: VAD -> STT -> turn detection -> LLM -> TTS -> output.
+
+``profile.turn_mode`` picks the arm (see sva.config.Profile):
+
+    smart_turn  milestone-1 baseline: Pipecat's Smart Turn stop strategy commits
+                the turn, then the LLM starts. Fast, but cuts users off.
+    sequential  LocalTurnService without speculation: commit after the
+                confirmation window, then the LLM starts. Safe, slower.
+    eager       LocalTurnService with speculation: the LLM and TTS start at the
+                provisional end, Pipecat's SpeculationGate holds the reply,
+                and confirmation releases it. Safe, and the window is hidden.
+
+``profile.first_clause`` sends the first clause of each reply to TTS early.
+"""
+
+from __future__ import annotations
+
+import sva  # noqa: F401  (DLL fix)
+
+from pipecat.audio.turn.smart_turn.local_smart_turn_v3 import LocalSmartTurnAnalyzerV3
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.task import PipelineParams, PipelineTask
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import (
+    LLMContextAggregatorPair,
+    LLMUserAggregatorParams,
+)
+from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat.transports.base_transport import BaseTransport
+from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
+from pipecat.turns.user_turn_strategies import (
+    EagerUserTurnStrategies,
+    ExternalUserTurnStrategies,
+    UserTurnStrategies,
+)
+
+from sva.config import Profile
+from sva.services import build_llm, build_stt, build_tts
+from sva.text import install_first_clause
+from sva.turns import LocalTurnService
+
+# Audio rates. 16 kHz in (what VAD, Smart Turn and the STT read); 24 kHz out.
+IN_RATE = 16000
+OUT_RATE = 24000
+
+TURN_MODES = ("smart_turn", "sequential", "eager")
+
+
+def build_task(
+    transport: BaseTransport,
+    profile: Profile,
+    *,
+    observers: list | None = None,
+    extra_processors_before_output: list | None = None,
+    idle_timeout_secs: float | None = 300,
+) -> tuple[PipelineTask, LLMContext]:
+    if profile.turn_mode not in TURN_MODES:
+        raise ValueError(f"turn_mode must be one of {TURN_MODES}, got {profile.turn_mode!r}")
+
+    stt = build_stt(profile)
+    llm = build_llm(profile)
+    tts = build_tts(profile)
+    if profile.first_clause:
+        install_first_clause(tts)
+
+    turn_service = None
+    if profile.turn_mode == "smart_turn":
+        strategies = UserTurnStrategies(
+            stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3())]
+        )
+    else:
+        turn_service = LocalTurnService(
+            turn_analyzer=LocalSmartTurnAnalyzerV3(),
+            eager=profile.turn_mode == "eager",
+            confirm_secs=profile.confirm_secs,
+        )
+        strategies = EagerUserTurnStrategies() if profile.turn_mode == "eager" else ExternalUserTurnStrategies()
+
+    context = LLMContext()
+    aggregators = LLMContextAggregatorPair(
+        context, user_params=LLMUserAggregatorParams(user_turn_strategies=strategies)
+    )
+
+    processors = [
+        transport.input(),
+        VADProcessor(vad_analyzer=SileroVADAnalyzer()),
+        stt,
+        *([turn_service] if turn_service else []),
+        aggregators.user(),
+        llm,
+        tts,
+        *(extra_processors_before_output or []),
+        transport.output(),
+        aggregators.assistant(),
+    ]
+
+    task = PipelineTask(
+        Pipeline(processors),
+        params=PipelineParams(
+            audio_in_sample_rate=IN_RATE,
+            audio_out_sample_rate=OUT_RATE,
+            enable_metrics=True,
+            enable_usage_metrics=True,
+        ),
+        observers=observers or [],
+        idle_timeout_secs=idle_timeout_secs,
+    )
+    task.sva_turn_service = turn_service  # exposed for the harness's speculation stats
+    task.sva_llm = llm
+    return task, context

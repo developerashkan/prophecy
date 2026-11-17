@@ -1,0 +1,112 @@
+"""Which provider runs each stage, chosen from the environment.
+
+Every stage has a cloud provider (the report's rung-1 stack) and a local one
+(rung 3, fully on-device). A stage uses its cloud provider only when that
+provider's key is present, so the agent always runs, and a run's profile is
+recorded next to its measurements so local and cloud numbers are never mixed.
+
+Environment variables:
+    SVA_STT        deepgram | moonshine | whisper (default: deepgram if DEEPGRAM_API_KEY else moonshine)
+    SVA_MOONSHINE_MODEL  tiny|base|small|medium-streaming (default: small-streaming)
+    SVA_LLM        anthropic | openai | local    (default: anthropic if ANTHROPIC_API_KEY, else local)
+    SVA_TTS        cartesia | kokoro | piper     (default: cartesia if CARTESIA_API_KEY else piper)
+    SVA_WHISPER_MODEL   faster-whisper model id  (default: Systran/faster-whisper-base.en)
+    SVA_LOCAL_LLM_URL   OpenAI-compatible URL of the local llama.cpp server
+                        (default: http://127.0.0.1:8081/v1)
+    OPENAI_BASE_URL / OPENAI_API_KEY / SVA_OPENAI_MODEL   for any OpenAI-compatible host
+    SVA_ANTHROPIC_MODEL (default: claude-haiku-4-5)
+    SVA_CARTESIA_VOICE  Cartesia voice id
+    SVA_TURN_MODE       smart_turn | sequential | eager   (default: eager)
+    SVA_CONFIRM_SECS    silence after speech that confirms a turn (default: 0.9)
+    SVA_FIRST_CLAUSE    1 | 0   flush the first clause of each reply to TTS early (default: 1)
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = ROOT / "models"
+
+SYSTEM_PROMPT = (
+    "You are a friendly voice assistant in a spoken conversation. "
+    "Your words are converted to speech, so answer in one or two short sentences, "
+    "in plain conversational English, with no lists, markdown, emoji or symbols. "
+    "Write numbers as words. If the user asks a question, answer it directly first."
+)
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    value = os.environ.get(name)
+    return value if value not in (None, "") else default
+
+
+@dataclass
+class Profile:
+    stt: str
+    llm: str
+    tts: str
+    whisper_model: str = "Systran/faster-whisper-base.en"
+    moonshine_model: str = "small-streaming"
+    local_llm_url: str = "http://127.0.0.1:8081/v1"
+    anthropic_model: str = "claude-haiku-4-5"
+    openai_model: str = "gpt-4.1-mini"
+    kokoro_voice: str = "af_heart"
+    piper_voice: str = "en_US-lessac-medium"
+    cartesia_voice: str | None = None
+    # smart_turn: milestone-1 baseline, commit on Smart Turn alone (fast, cuts off)
+    # sequential: wait out the confirmation window, then start the LLM (safe, slow)
+    # eager:      start the LLM at the provisional end, hold output until confirmed
+    turn_mode: str = "eager"
+    # Silence after the last speech sample that confirms a turn. It must exceed
+    # the longest mid-sentence pause to tolerate plus VAD's start_secs (0.2 s):
+    # VAD only reports resumed speech after 0.2 s of voice, so a 700 ms pause
+    # looks like 900 ms of silence. 0.9 s cut those off in the first smoke run.
+    confirm_secs: float = 1.2
+    first_clause: bool = True
+    system_prompt: str = SYSTEM_PROMPT
+    notes: dict = field(default_factory=dict)
+
+    @property
+    def rung(self) -> str:
+        """Which rung of the fallback ladder this profile is (report, 'The stack')."""
+        local = {"stt": self.stt in ("whisper", "moonshine"), "llm": self.llm == "local", "tts": self.tts in ("kokoro", "piper")}
+        if all(local.values()):
+            return "rung3-on-device"
+        if local["stt"] and local["tts"]:
+            return "rung2-local-speech-cloud-llm"
+        if not any(local.values()):
+            return "rung1-cloud"
+        return "mixed"
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d.pop("system_prompt")
+        d["rung"] = self.rung
+        return d
+
+
+def load_profile(**overrides) -> Profile:
+    stt = _env("SVA_STT", "deepgram" if _env("DEEPGRAM_API_KEY") else "moonshine")
+    llm = _env("SVA_LLM", "anthropic" if _env("ANTHROPIC_API_KEY") else "local")
+    tts = _env("SVA_TTS", "cartesia" if _env("CARTESIA_API_KEY") else "piper")
+    p = Profile(
+        stt=stt,
+        llm=llm,
+        tts=tts,
+        whisper_model=_env("SVA_WHISPER_MODEL", Profile.whisper_model),
+        moonshine_model=_env("SVA_MOONSHINE_MODEL", Profile.moonshine_model),
+        local_llm_url=_env("SVA_LOCAL_LLM_URL", Profile.local_llm_url),
+        anthropic_model=_env("SVA_ANTHROPIC_MODEL", Profile.anthropic_model),
+        openai_model=_env("SVA_OPENAI_MODEL", Profile.openai_model),
+        cartesia_voice=_env("SVA_CARTESIA_VOICE"),
+        turn_mode=_env("SVA_TURN_MODE", Profile.turn_mode),
+        confirm_secs=float(_env("SVA_CONFIRM_SECS", str(Profile.confirm_secs))),
+        first_clause=_env("SVA_FIRST_CLAUSE", "1") not in ("0", "false", "no"),
+    )
+    for k, v in overrides.items():
+        if v is not None:
+            setattr(p, k, v)
+    return p

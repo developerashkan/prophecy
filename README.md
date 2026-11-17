@@ -1,0 +1,149 @@
+# Speculative Voice Agent — milestones 1–2
+
+The twelve-week plan in
+[`docs/design.md`](docs/design.md).
+
+- **Milestone 1** ([MILESTONE1.md](MILESTONE1.md)): a plain cascaded voice agent, a replay latency
+  harness that measures it turn by turn, and a blind listening test for free Persian voices.
+- **Milestone 2** (in progress; paired replay results pending): single-path eager end-of-turn. The LLM starts at
+  the provisional end of the user's turn and its output is held until the turn is confirmed. It
+  adds a first-clause TTS flush, a tool gate (no side effects while speculating), and replies built
+  only from the committed transcript. A paired replay compares it with the safe sequential arm.
+
+| Piece | Where | What it does |
+|---|---|---|
+| Pipeline | `sva/pipeline.py` | Silero VAD → STT → Smart Turn v3.2 (prosody end-of-turn) → LLM → TTS → output, on Pipecat 1.16 |
+| Providers | `sva/config.py`, `sva/services.py` | Each stage picks cloud (Deepgram / Claude Haiku / Cartesia) when its key is set, else on-device (Moonshine or faster-whisper / Qwen2.5-1.5B via llama.cpp / Piper or Kokoro) |
+| Live bot | `sva/bot.py` | WebRTC with the browser doing echo cancellation; localhost only |
+| Replay transport | `sva/replay.py` | Feeds recorded speech at real-time pace and timestamps agent audio like a sound card would |
+| Harness | `sva/harness/run.py` | Replays the corpus, writes a stereo recording, per-turn stage breakdown, P50/P95/P99 |
+| Corpus | `sva/harness/corpus.py` | 16 prompts × clean / noisy (15 dB SNR) / 700 ms mid-sentence pause = 39 utterances |
+| Persian test | `sva/listening/persian_tts.py` | Same Persian sentences in 5 free voices, CPU timing, blind MOS page, scorer |
+| Turn service | `sva/turns.py` | Provisional end (VAD stop + Smart Turn) → eager transcript; confirmed after `confirm_secs` of silence; user resumes → speculation withdrawn |
+| First clause | `sva/text.py` | Sends the first clause (≥ 4 words, up to `,` `;` `:` `—` `،`) to TTS without waiting for the full stop |
+| Paired replay | `sva/harness/paired.py` | Same corpus through four arms; paired per-utterance deltas |
+
+## Setup (Windows, CPU only)
+
+```bash
+uv sync
+```
+
+```bash
+uv run python scripts/prefetch_models.py
+```
+
+`sva/__init__.py` adds the venv's Microsoft C++ runtime DLLs to the search path; this
+machine has no VC++ redistributable, so onnxruntime would not load otherwise. Import
+`sva` before anything that pulls in onnxruntime or ctranslate2.
+
+## Measure the baseline
+
+On-device (rung 3). Start the local LLM first, then replay:
+
+```bash
+uv run python scripts/local_llm.py
+```
+
+```bash
+uv run python -m sva.harness.run
+```
+
+Cloud (rung 1) uses the same command once keys are set; the profile is chosen per stage
+from the environment and recorded with every run:
+
+```bash
+set DEEPGRAM_API_KEY=... & set ANTHROPIC_API_KEY=... & set CARTESIA_API_KEY=... & uv run python -m sva.harness.run
+```
+
+Useful flags: `--tags clean noisy mid_pause`, `--limit 5`, `--stt moonshine|whisper --llm local --tts piper|kokoro`,
+`--whisper-model Systran/faster-distil-whisper-medium.en`.
+
+Each run writes `runs/<timestamp>_<rung>/`:
+
+- `summary.md` / `summary.json`: P50/P95/P99/max per stage, timeouts, false cutoffs, share of turns over 1.5 s
+- `turns.jsonl`: one row per turn
+- `stereo.wav`: user left, agent right, on one clock, for listening and for the stereo-only cross-check
+
+### What the numbers mean
+
+All stages are measured from the user's **last speech sample** to the agent's **first audible
+sample**, on one `perf_counter` clock:
+
+| Field | From → to |
+|---|---|
+| `v2v_ms` | end of user speech → first audible agent audio |
+| `endpoint_ms` | end of user speech → turn committed (VAD + Smart Turn + waiting for the transcript) |
+| `stt_ms` | end of user speech → final transcript |
+| `llm_ttft_ms` | turn committed → first LLM token |
+| `tts_ttfa_ms` | first LLM token → first TTS audio frame |
+| `playout_ms` | first TTS audio frame → audible |
+
+`endpoint + llm + tts + playout ≈ v2v`. The summary also re-measures the gaps from
+`stereo.wav` alone with an energy VAD (the Coval method) as an independent check.
+
+Every summary also states how much CPU **other processes** used during the run and marks
+the run contaminated when they used more than 15%. This server is shared, and background
+jobs changed results by several times. Results so far are in [MILESTONE1.md](MILESTONE1.md).
+
+Limits of these numbers: replay is in-process, so there is **no network, WebRTC jitter
+buffer or echo canceller** in them; add those when measuring from the deployment region.
+The corpus is **synthetic speech**, which is cleaner and more fluent than real users and
+flatters STT and turn detection. Replace it with real recordings of the same prompts
+(same file layout and `manifest.json`) before treating any number as final.
+
+## Speculation (milestone 2)
+
+`--turn-mode` picks how a turn ends (default `eager`, or `SVA_TURN_MODE`):
+
+| Mode | Behaviour |
+|---|---|
+| `smart_turn` | Milestone 1: Smart Turn commits the turn and the LLM starts then |
+| `sequential` | Waits `--confirm-secs` (default 1.2) of silence, then starts the LLM. Safe, no speculation |
+| `eager` | Starts the LLM at the provisional end and holds its output until the same confirmation. If the user keeps talking, the reply is withdrawn and never heard |
+
+`--first-clause on|off` toggles the first-clause TTS flush. The paired comparison runs
+`m1_baseline`, `m1_first_clause`, `sequential` and `eager` on the same utterances:
+
+```bash
+uv run python -m sva.harness.paired
+```
+
+It writes `runs/paired_<timestamp>/comparison.md`. The decisive row is **eager vs sequential**:
+both arms have the same confirmation window, so the same safety, and any difference between
+them is what speculation buys. Each summary also reports speculations launched and withdrawn,
+and **stale audio**: agent audio heard before the turn was both finished and committed, which
+must be 0.
+
+## Talk to it live
+
+```bash
+uv run python -m sva.bot -t webrtc
+```
+
+Then open http://localhost:7860/client. Needs a machine with a microphone; this server has none.
+
+## Persian listening test
+
+```bash
+uv run python -m sva.listening.persian_tts build
+```
+
+Open `listening/persian/index.html`, have native speakers rate each clip, collect their
+downloaded `results-*.json` files into `listening/persian/`, then:
+
+```bash
+uv run python -m sva.listening.persian_tts score listening/persian/results-*.json
+```
+
+## Tests
+
+```bash
+uv run pytest -q
+```
+
+## Not yet built (by design)
+
+Backchannels and interruption handling with playback-cursor truncation are milestone 3.
+Multi-branch speculation, the cloud fallback ladder, tutoring, and tone/wellbeing come
+after that. Persian STT and the Persian conversation pipeline are weeks 10–12.

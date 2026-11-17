@@ -1,0 +1,19 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+.pytest_cache/
+
+# Virtual environments
+.venv
+
+# Downloaded models (scripts/prefetch_models.py) and generated audio
+models/
+corpus/
+listening/persian/clips/
+listening/persian/key.json
+runs/
+*.log

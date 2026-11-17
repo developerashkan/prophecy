@@ -1,0 +1,282 @@
+{
+  "mana": {
+    "ttfa_p50_s": 0.382,
+    "rtf_p50": 0.14100000000000001,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.082,
+        "rtf": 0.165
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.636,
+        "rtf": 0.14
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.332,
+        "rtf": 0.12
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.421,
+        "rtf": 0.153
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.366,
+        "rtf": 0.142
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.499,
+        "rtf": 0.164
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.124,
+        "rtf": 0.127
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.548,
+        "rtf": 0.134
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.156,
+        "rtf": 0.139
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.398,
+        "rtf": 0.147
+      }
+    ]
+  },
+  "amir": {
+    "ttfa_p50_s": 0.3625,
+    "rtf_p50": 0.134,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.214,
+        "rtf": 0.207
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.639,
+        "rtf": 0.138
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.353,
+        "rtf": 0.128
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.463,
+        "rtf": 0.164
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.353,
+        "rtf": 0.122
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.372,
+        "rtf": 0.124
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.113,
+        "rtf": 0.132
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.515,
+        "rtf": 0.136
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.144,
+        "rtf": 0.132
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.395,
+        "rtf": 0.181
+      }
+    ]
+  },
+  "gyro": {
+    "ttfa_p50_s": 0.28900000000000003,
+    "rtf_p50": 0.1445,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.08,
+        "rtf": 0.151
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.57,
+        "rtf": 0.141
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.339,
+        "rtf": 0.133
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.391,
+        "rtf": 0.169
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.298,
+        "rtf": 0.125
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.271,
+        "rtf": 0.105
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.093,
+        "rtf": 0.155
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.586,
+        "rtf": 0.148
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.142,
+        "rtf": 0.135
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.28,
+        "rtf": 0.159
+      }
+    ]
+  },
+  "ganji": {
+    "ttfa_p50_s": 0.4375,
+    "rtf_p50": 0.1375,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.172,
+        "rtf": 0.195
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.972,
+        "rtf": 0.179
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.391,
+        "rtf": 0.135
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.566,
+        "rtf": 0.17
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.416,
+        "rtf": 0.124
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.459,
+        "rtf": 0.133
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.095,
+        "rtf": 0.119
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.589,
+        "rtf": 0.133
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.161,
+        "rtf": 0.14
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.496,
+        "rtf": 0.164
+      }
+    ]
+  },
+  "reza_ibrahim": {
+    "ttfa_p50_s": 0.486,
+    "rtf_p50": 0.14,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.091,
+        "rtf": 0.133
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 1.348,
+        "rtf": 0.2
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.477,
+        "rtf": 0.142
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.474,
+        "rtf": 0.146
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.495,
+        "rtf": 0.122
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.516,
+        "rtf": 0.138
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.088,
+        "rtf": 0.137
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.71,
+        "rtf": 0.119
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.467,
+        "rtf": 0.19
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.501,
+        "rtf": 0.157
+      }
+    ]
+  }
+}

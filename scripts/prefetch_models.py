@@ -1,0 +1,114 @@
+"""Download every local model milestone 1 uses, so the first run is not a download.
+
+Sources are the projects' own release locations:
+- Qwen2.5-1.5B-Instruct GGUF (Qwen's official Hugging Face repo) for the on-device LLM rung
+- Kokoro v1.0 ONNX + voices (kokoro-onnx GitHub release, the URLs Pipecat itself uses)
+- faster-whisper models (Systran / Pipecat defaults, via Hugging Face)
+- Piper voices: English agent voice and the Persian candidates for the listening test
+
+Run:  uv run python scripts/prefetch_models.py
+"""
+
+from __future__ import annotations
+
+import sys
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODELS = ROOT / "models"
+sys.path.insert(0, str(ROOT))
+import sva  # noqa: E402,F401  (C++ runtime DLL fix for onnxruntime on this box)
+
+KOKORO = {
+    "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+    "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+}
+
+LLM_REPO = "Qwen/Qwen2.5-1.5B-Instruct-GGUF"
+LLM_FILE = "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+
+WHISPER_MODELS = ["Systran/faster-distil-whisper-medium.en", "Systran/faster-whisper-base.en"]
+
+PIPER_VOICES = [
+    "en_US-lessac-medium",  # English agent voice for the on-device rung
+    # Persian candidates (rhasspy/piper-voices). Mana is fetched separately below.
+    "fa_IR-amir-medium",
+    "fa_IR-gyro-medium",
+    "fa_IR-ganji-medium",
+    "fa_IR-reza_ibrahim-medium",
+]
+
+# ManaTTS-trained Piper voice (MIT model, CC0 data), the report's on-device Persian pick.
+MANA_REPO = "MahtaFetrat/Mana-Persian-Piper"
+
+
+def _fetch(url: str, dest: Path) -> None:
+    if dest.exists() and dest.stat().st_size > 0:
+        print(f"ok   {dest.relative_to(ROOT)}")
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    print(f"get  {url}")
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    urllib.request.urlretrieve(url, tmp)
+    tmp.replace(dest)
+
+
+def main() -> int:
+    from huggingface_hub import hf_hub_download, list_repo_files, snapshot_download
+
+    failures: list[str] = []
+
+    for name, url in KOKORO.items():
+        try:
+            _fetch(url, MODELS / "kokoro" / name)
+        except Exception as e:  # keep going; report at the end
+            failures.append(f"kokoro {name}: {e}")
+
+    try:
+        p = hf_hub_download(LLM_REPO, LLM_FILE, local_dir=MODELS / "llm")
+        print(f"ok   {p}")
+    except Exception as e:
+        failures.append(f"llm: {e}")
+
+    for repo in WHISPER_MODELS:
+        try:
+            snapshot_download(repo)
+            print(f"ok   {repo}")
+        except Exception as e:
+            failures.append(f"whisper {repo}: {e}")
+
+    from piper.download_voices import download_voice
+
+    piper_dir = MODELS / "piper"
+    piper_dir.mkdir(parents=True, exist_ok=True)
+    for voice in PIPER_VOICES:
+        if (piper_dir / f"{voice}.onnx").exists():
+            print(f"ok   piper {voice}")
+            continue
+        try:
+            download_voice(voice, piper_dir)
+            print(f"ok   piper {voice}")
+        except Exception as e:
+            failures.append(f"piper {voice}: {e}")
+
+    try:
+        files = list_repo_files(MANA_REPO)
+        wanted = [f for f in files if f.endswith((".onnx", ".onnx.json", ".json", ".md"))]
+        for f in wanted:
+            hf_hub_download(MANA_REPO, f, local_dir=piper_dir / "mana")
+        print(f"ok   mana ({len(wanted)} files): {wanted}")
+    except Exception as e:
+        failures.append(f"mana: {e}")
+
+    if failures:
+        print("\nFAILED:")
+        for f in failures:
+            print(f"  {f}")
+        return 1
+    print("\nall models present")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

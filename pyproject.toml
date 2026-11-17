@@ -1,0 +1,33 @@
+[project]
+name = "speculative-voice-agent"
+version = "0.1.0"
+description = "Speculative voice agent: low-latency cascaded voice pipeline with replay latency harness (milestone 1)"
+requires-python = ">=3.12"
+dependencies = [
+    # Microsoft C++ runtime DLLs; this Windows image has no VC++ redistributable.
+    "msvc-runtime>=14.51.36231; sys_platform == 'win32'",
+    "pipecat-ai[anthropic,cartesia,deepgram,kokoro,local-smart-turn-v3,moonshine,openai,piper,runner,silero,webrtc,whisper]==1.16.0",
+    "soundfile>=0.13.1",
+    "scipy>=1.14",
+    # On-device LLM rung (OpenAI-compatible local server), CPU wheel.
+    "llama-cpp-python[server]>=0.3.36",
+    "psutil>=7.2.2",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+llama-cpp-python = { index = "llama-cpp-cpu" }
+
+[[tool.uv.index]]
+name = "llama-cpp-cpu"
+url = "https://abetlen.github.io/llama-cpp-python/whl/cpu"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

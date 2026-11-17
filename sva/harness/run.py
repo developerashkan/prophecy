@@ -1,0 +1,217 @@
+"""Replay the corpus through the full pipeline and measure every turn.
+
+    uv run python -m sva.harness.run                     # all 39 utterances
+    uv run python -m sva.harness.run --tags clean --limit 5
+    uv run python -m sva.harness.run --stt whisper --llm local --tts piper
+
+Each run writes runs/<timestamp>_<rung>/:
+    stereo.wav     user left, agent right, 16 kHz, on one wall clock
+    turns.jsonl    per-turn stage breakdown (see sva.metrics)
+    summary.json   P50/P95/P99/max per stage, timeouts, false cutoffs
+    summary.md     the same, readable, plus the stereo-only cross-check
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import platform
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+import sva  # noqa: F401  (DLL fix)
+
+from loguru import logger
+from pipecat.frames.frames import EndFrame
+from pipecat.workers.runner import WorkerRunner
+
+from sva.config import ROOT, load_profile
+from sva.harness.corpus import CORPUS, load
+from sva.harness.load import LoadSampler
+from sva.metrics import gaps_from_stereo, per_turn, percentile, summarize
+from sva.pipeline import IN_RATE, OUT_RATE, build_task
+from sva.probe import StageObserver
+from sva.replay import ReplayTransport, SimulatedUser
+
+
+async def run_once(args) -> Path:
+    profile = load_profile(
+        stt=args.stt,
+        llm=args.llm,
+        tts=args.tts,
+        whisper_model=args.whisper_model,
+        turn_mode=args.turn_mode,
+        confirm_secs=args.confirm_secs,
+        first_clause=None if args.first_clause is None else args.first_clause == "on",
+    )
+    utterances = load(Path(args.corpus), tags=args.tags, limit=args.limit)
+    if not utterances:
+        raise SystemExit("no utterances matched")
+
+    observer = StageObserver()
+    user = SimulatedUser(
+        utterances,
+        IN_RATE,
+        response_gap=args.response_gap,
+        reply_timeout=args.reply_timeout,
+        reply_complete=observer.reply_complete,
+    )
+    transport = ReplayTransport(user, IN_RATE, OUT_RATE)
+    task, context = build_task(transport, profile, observers=[observer], idle_timeout_secs=None)
+
+    async def stop_when_done():
+        await user.done.wait()
+        await task.queue_frame(EndFrame())
+
+    logger.info(f"replaying {len(utterances)} utterances, profile {profile.to_dict()}")
+    t_wall = time.time()
+    runner = WorkerRunner(handle_sigint=False)
+    watcher = asyncio.create_task(stop_when_done())
+    with LoadSampler() as sampler:
+        try:
+            await runner.add_workers(task)
+            await asyncio.wait_for(runner.run(), timeout=args.max_minutes * 60)
+        except asyncio.TimeoutError:
+            logger.error("run hit --max-minutes; results are partial")
+            await task.cancel()
+        finally:
+            watcher.cancel()
+
+    rows = per_turn(user.turns, observer.events, user.bot_voice)
+    summary = summarize(rows)
+    if getattr(task, "sva_turn_service", None):
+        summary["turn_service_stats"] = dict(task.sva_turn_service.stats)
+
+    t0 = user.t0 or 0.0
+    t_end = max([t for t, _ in transport.user_tape.chunks] + [t for t, _ in transport.bot_tape.chunks] + [t0])
+    duration = t_end - t0 + 1.0
+    left = transport.user_tape.render(t0, IN_RATE, duration)
+    right = transport.bot_tape.render(t0, IN_RATE, duration)
+    stereo = np.stack([left, right[: len(left)]], axis=1)
+    vad_gaps = gaps_from_stereo(stereo, IN_RATE)
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = Path(args.out) / f"{stamp}_{profile.rung}_{args.label or profile.turn_mode}"
+    out.mkdir(parents=True, exist_ok=True)
+    sf.write(out / "stereo.wav", stereo, IN_RATE, subtype="PCM_16")
+    with open(out / "turns.jsonl", "w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r.to_dict(), ensure_ascii=False) + "\n")
+
+    meta = {
+        "profile": profile.to_dict(),
+        "corpus": str(args.corpus),
+        "tags": args.tags,
+        "started": datetime.fromtimestamp(t_wall).isoformat(timespec="seconds"),
+        "host": {"machine": platform.machine(), "processor": platform.processor(), "python": sys.version.split()[0]},
+        "note": "In-process replay: no network or WebRTC jitter buffer in these numbers.",
+        "background_load": sampler.summary(),
+    }
+    summary["stereo_vad_check"] = {
+        "n": len(vad_gaps),
+        "p50": percentile(vad_gaps, 50),
+        "p95": percentile(vad_gaps, 95),
+    }
+    (out / "summary.json").write_text(json.dumps({"meta": meta, "summary": summary}, indent=2), encoding="utf-8")
+    (out / "summary.md").write_text(render_md(meta, summary, rows), encoding="utf-8")
+    print((out / "summary.md").read_text(encoding="utf-8"))
+    return out
+
+
+def _load_line(b: dict) -> str:
+    verdict = "clean machine" if b["clean"] else "**CONTAMINATED: other work was using the CPU; do not treat as a baseline**"
+    busy = ", ".join(f"{k} ({v} s)" for k, v in b["busy_foreign_processes"].items()) or "none"
+    return (
+        f"Background load from other processes: P50 {b['foreign_cpu_pct_p50']}% / P95 {b['foreign_cpu_pct_p95']}% "
+        f"of the machine, minimum free memory {b.get('available_mem_mb_min', '?')} MB — {verdict}. Busy: {busy}."
+    )
+
+
+def _fmt(v) -> str:
+    return "–" if v is None else f"{v:.0f}"
+
+
+def render_md(meta: dict, s: dict, rows) -> str:
+    p = meta["profile"]
+    lines = [
+        f"# Latency — {p['rung']} · turn mode `{p['turn_mode']}`",
+        "",
+        f"STT `{p['stt']}` · LLM `{p['llm']}` · TTS `{p['tts']}` · confirm window {p['confirm_secs']} s · "
+        f"first-clause flush {'on' if p['first_clause'] else 'off'}  ",
+        f"{s['turns']} turns · started {meta['started']} · {meta['note']}",
+        "",
+        _load_line(meta["background_load"]),
+        "",
+        "| Stage (ms) | n | P50 | P95 | P99 | max |",
+        "|---|---|---|---|---|---|",
+    ]
+    names = {
+        "v2v_ms": "**Voice-to-voice**",
+        "endpoint_ms": "Endpointing (speech end → turn committed)",
+        "stt_ms": "STT final (from speech end)",
+        "llm_ttft_ms": "LLM first token (from commit)",
+        "tts_ttfa_ms": "TTS first audio (from first token)",
+        "playout_ms": "Playout (TTS audio → audible)",
+    }
+    for k, label in names.items():
+        d = s[k]
+        lines.append(f"| {label} | {d['n']} | {_fmt(d['p50'])} | {_fmt(d['p95'])} | {_fmt(d['p99'])} | {_fmt(d['max'])} |")
+    chk = s["stereo_vad_check"]
+    sp = s["speculation"]
+    lines += [
+        "",
+        f"Timeouts (no reply in time): {s['timeouts']} · false cutoffs (turn committed before the user finished): "
+        f"{s['false_cutoffs']} · turns slower than 1.5 s: {s['slow_turn_share']}",
+        "",
+        f"Speculation: {sp['launched']} launched, {sp['withdrawn']} withdrawn (hit rate {sp['hit_rate']}), "
+        f"{sp['launches_per_turn']} per turn · agent audio before the turn was finished and committed: "
+        f"{sp['stale_audio_ms_total']} ms in {sp['turns_with_stale_audio']} turns",
+        "",
+        f"Cross-check from the stereo file alone (energy VAD, Coval-style): n={chk['n']}, "
+        f"P50 {_fmt(chk['p50'])} ms, P95 {_fmt(chk['p95'])} ms.",
+        "",
+        "| Turn | Tag | V2V | Endpoint | LLM | TTS | Spec | Stale ms | Heard as |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        flag = " (cut off)" if r.cut_off else (" (timeout)" if r.timed_out else "")
+        lines.append(
+            f"| {r.id.split('__')[0]} | {','.join(r.tags)} | {_fmt(r.v2v_ms)}{flag} | {_fmt(r.endpoint_ms)} | "
+            f"{_fmt(r.llm_ttft_ms)} | {_fmt(r.tts_ttfa_ms)} | {r.eager_n}/{r.cancels_n} | {_fmt(r.stale_ms)} | "
+            f"{r.transcript[:60]} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--corpus", default=str(CORPUS))
+    ap.add_argument("--tags", nargs="*", help="clean / noisy / mid_pause")
+    ap.add_argument("--limit", type=int)
+    ap.add_argument("--stt")
+    ap.add_argument("--llm")
+    ap.add_argument("--tts")
+    ap.add_argument("--whisper-model")
+    ap.add_argument("--turn-mode", choices=["smart_turn", "sequential", "eager"])
+    ap.add_argument("--confirm-secs", type=float)
+    ap.add_argument("--first-clause", choices=["on", "off"])
+    ap.add_argument("--label", help="suffix for the run folder, e.g. the arm name")
+    ap.add_argument("--response-gap", type=float, default=0.8)
+    ap.add_argument("--reply-timeout", type=float, default=15.0)
+    ap.add_argument("--max-minutes", type=float, default=30)
+    ap.add_argument("--out", default=str(ROOT / "runs"))
+    ap.add_argument("--log-level", default="INFO")
+    args = ap.parse_args(argv)
+    logger.remove()
+    logger.add(sys.stderr, level=args.log_level)
+    asyncio.run(run_once(args))
+
+
+if __name__ == "__main__":
+    main()
