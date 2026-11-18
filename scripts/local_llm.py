@@ -30,6 +30,11 @@ def main() -> None:
         # A 39-turn replay conversation needs ~5k tokens of history.
         "--n_ctx", "8192",
         "--n_threads", threads,
+        # The server defaults to logits_all=True: a float32 logits row for
+        # every context position, 8192 x 151,936 vocab x 4 B = ~5 GB committed
+        # at start-up, for logprobs we never request. On this 8 GB box that
+        # left ~50 MB free during replays. Off, the server needs ~1 GB.
+        "--logits_all", "false",
         # No "--cache": llama-cpp-python's RAM cache stores a full state
         # snapshot per prompt (up to 2 GB). On this 8 GB box it pushed the
         # server to 3.7 GB, the machine started paging, and generation fell

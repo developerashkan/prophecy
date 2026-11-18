@@ -70,10 +70,8 @@ def _stop_llm() -> None:
 def _start_llm(log: Path) -> subprocess.Popen:
     """A fresh server per arm.
 
-    llama-cpp-python's server grows by tens of MB per request even without
-    --cache; after ~100 turns it held 6.4 GB on this 8 GB machine, Windows
-    paged, and the later arms of a paired run measured the swap file, not the
-    pipeline. Restarting puts every arm on the same footing.
+    Every arm starts from the same server state (empty prompt-prefix cache,
+    fresh heap), so one arm's history cannot help or hurt the next.
     """
     import urllib.request
 
@@ -114,12 +112,19 @@ def main(argv=None):
     ap.add_argument("--confirm-secs", type=float, default=1.2)
     ap.add_argument("--no-restart-llm", action="store_true", help="use an already running local LLM as is")
     ap.add_argument("--max-wait-min", type=float, default=60, help="how long to wait for a quiet machine per arm")
+    ap.add_argument("--compare-only", action="store_true",
+                    help="run nothing; compare the newest existing run of each arm (arms run one at a time)")
     a = ap.parse_args(argv)
 
     before = {p.name for p in (ROOT / "runs").glob("*")} if (ROOT / "runs").exists() else set()
     results: dict[str, tuple[dict, dict]] = {}
     llm_log = ROOT / "runs" / "llm_server.log"
     for arm in a.arms:
+        if a.compare_only:
+            run = _latest(arm, set())
+            results[arm] = (*_load(run),)
+            results[arm][0]["run_dir"] = run.name
+            continue
         if not a.no_restart_llm:
             _start_llm(llm_log)
         p95 = _wait_quiet(a.max_wait_min)
@@ -136,7 +141,7 @@ def main(argv=None):
         v = results[arm][0]["summary"]["v2v_ms"]
         print(f"   v2v P50 {_f(v['p50'])} P95 {_f(v['p95'])} -> {run.name}", flush=True)
 
-    if not a.no_restart_llm:
+    if not (a.no_restart_llm or a.compare_only):
         _stop_llm()
 
     out = ROOT / "runs" / f"paired_{datetime.now().strftime('%Y%m%d-%H%M%S')}"

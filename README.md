@@ -5,7 +5,7 @@ The twelve-week plan in
 
 - **Milestone 1** ([MILESTONE1.md](MILESTONE1.md)): a plain cascaded voice agent, a replay latency
   harness that measures it turn by turn, and a blind listening test for free Persian voices.
-- **Milestone 2** (in progress; paired replay results pending): single-path eager end-of-turn. The LLM starts at
+- **Milestone 2** ([MILESTONE2.md](MILESTONE2.md)): single-path eager end-of-turn. The LLM starts at
   the provisional end of the user's turn and its output is held until the turn is confirmed. It
   adds a first-clause TTS flush, a tool gate (no side effects while speculating), and replies built
   only from the committed transcript. A paired replay compares it with the safe sequential arm.
