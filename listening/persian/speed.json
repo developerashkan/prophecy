@@ -1,281 +1,479 @@
 {
   "mana": {
-    "ttfa_p50_s": 0.382,
-    "rtf_p50": 0.14100000000000001,
+    "ttfa_p50_s": 0.296,
+    "rtf_p50": 0.098,
     "per_sentence": [
       {
         "sentence": "greet",
-        "ttfa_s": 0.082,
-        "rtf": 0.165
+        "ttfa_s": 0.057,
+        "rtf": 0.109
       },
       {
         "sentence": "weather",
-        "ttfa_s": 0.636,
-        "rtf": 0.14
+        "ttfa_s": 0.375,
+        "rtf": 0.084
       },
       {
         "sentence": "slower",
-        "ttfa_s": 0.332,
-        "rtf": 0.12
+        "ttfa_s": 0.298,
+        "rtf": 0.111
       },
       {
         "sentence": "homograph",
-        "ttfa_s": 0.421,
-        "rtf": 0.153
+        "ttfa_s": 0.296,
+        "rtf": 0.106
       },
       {
         "sentence": "ezafe",
-        "ttfa_s": 0.366,
-        "rtf": 0.142
+        "ttfa_s": 0.247,
+        "rtf": 0.086
       },
       {
         "sentence": "halfspace",
-        "ttfa_s": 0.499,
-        "rtf": 0.164
+        "ttfa_s": 0.302,
+        "rtf": 0.093
       },
       {
         "sentence": "surprise",
-        "ttfa_s": 0.124,
-        "rtf": 0.127
+        "ttfa_s": 0.096,
+        "rtf": 0.091
       },
       {
         "sentence": "tutor",
-        "ttfa_s": 0.548,
-        "rtf": 0.134
+        "ttfa_s": 0.418,
+        "rtf": 0.095
       },
       {
         "sentence": "backchannel",
-        "ttfa_s": 0.156,
-        "rtf": 0.139
+        "ttfa_s": 0.112,
+        "rtf": 0.101
       },
       {
         "sentence": "comfort",
-        "ttfa_s": 0.398,
-        "rtf": 0.147
+        "ttfa_s": 0.296,
+        "rtf": 0.113
       }
     ]
   },
   "amir": {
-    "ttfa_p50_s": 0.3625,
-    "rtf_p50": 0.134,
+    "ttfa_p50_s": 0.263,
+    "rtf_p50": 0.0975,
     "per_sentence": [
       {
         "sentence": "greet",
-        "ttfa_s": 0.214,
-        "rtf": 0.207
+        "ttfa_s": 0.064,
+        "rtf": 0.098
       },
       {
         "sentence": "weather",
-        "ttfa_s": 0.639,
-        "rtf": 0.138
+        "ttfa_s": 0.41,
+        "rtf": 0.08
       },
       {
         "sentence": "slower",
-        "ttfa_s": 0.353,
-        "rtf": 0.128
+        "ttfa_s": 0.212,
+        "rtf": 0.076
       },
       {
         "sentence": "homograph",
-        "ttfa_s": 0.463,
-        "rtf": 0.164
+        "ttfa_s": 0.264,
+        "rtf": 0.089
       },
       {
         "sentence": "ezafe",
-        "ttfa_s": 0.353,
-        "rtf": 0.122
+        "ttfa_s": 0.286,
+        "rtf": 0.099
       },
       {
         "sentence": "halfspace",
-        "ttfa_s": 0.372,
-        "rtf": 0.124
+        "ttfa_s": 0.322,
+        "rtf": 0.094
       },
       {
         "sentence": "surprise",
-        "ttfa_s": 0.113,
-        "rtf": 0.132
+        "ttfa_s": 0.079,
+        "rtf": 0.11
       },
       {
         "sentence": "tutor",
-        "ttfa_s": 0.515,
-        "rtf": 0.136
+        "ttfa_s": 0.38,
+        "rtf": 0.097
       },
       {
         "sentence": "backchannel",
-        "ttfa_s": 0.144,
-        "rtf": 0.132
+        "ttfa_s": 0.118,
+        "rtf": 0.116
       },
       {
         "sentence": "comfort",
-        "ttfa_s": 0.395,
-        "rtf": 0.181
+        "ttfa_s": 0.262,
+        "rtf": 0.098
       }
     ]
   },
   "gyro": {
-    "ttfa_p50_s": 0.28900000000000003,
-    "rtf_p50": 0.1445,
+    "ttfa_p50_s": 0.207,
+    "rtf_p50": 0.1005,
     "per_sentence": [
       {
         "sentence": "greet",
-        "ttfa_s": 0.08,
-        "rtf": 0.151
+        "ttfa_s": 0.063,
+        "rtf": 0.112
       },
       {
         "sentence": "weather",
-        "ttfa_s": 0.57,
-        "rtf": 0.141
+        "ttfa_s": 0.395,
+        "rtf": 0.101
       },
       {
         "sentence": "slower",
-        "ttfa_s": 0.339,
-        "rtf": 0.133
+        "ttfa_s": 0.265,
+        "rtf": 0.102
       },
       {
         "sentence": "homograph",
-        "ttfa_s": 0.391,
-        "rtf": 0.169
+        "ttfa_s": 0.198,
+        "rtf": 0.085
       },
       {
         "sentence": "ezafe",
-        "ttfa_s": 0.298,
-        "rtf": 0.125
+        "ttfa_s": 0.207,
+        "rtf": 0.086
       },
       {
         "sentence": "halfspace",
-        "ttfa_s": 0.271,
-        "rtf": 0.105
+        "ttfa_s": 0.248,
+        "rtf": 0.099
       },
       {
         "sentence": "surprise",
-        "ttfa_s": 0.093,
-        "rtf": 0.155
+        "ttfa_s": 0.072,
+        "rtf": 0.129
       },
       {
         "sentence": "tutor",
-        "ttfa_s": 0.586,
-        "rtf": 0.148
+        "ttfa_s": 0.404,
+        "rtf": 0.105
       },
       {
         "sentence": "backchannel",
-        "ttfa_s": 0.142,
-        "rtf": 0.135
+        "ttfa_s": 0.1,
+        "rtf": 0.1
       },
       {
         "sentence": "comfort",
-        "ttfa_s": 0.28,
-        "rtf": 0.159
+        "ttfa_s": 0.207,
+        "rtf": 0.095
       }
     ]
   },
   "ganji": {
-    "ttfa_p50_s": 0.4375,
-    "rtf_p50": 0.1375,
+    "ttfa_p50_s": 0.3005,
+    "rtf_p50": 0.096,
     "per_sentence": [
       {
         "sentence": "greet",
-        "ttfa_s": 0.172,
-        "rtf": 0.195
+        "ttfa_s": 0.066,
+        "rtf": 0.098
       },
       {
         "sentence": "weather",
-        "ttfa_s": 0.972,
-        "rtf": 0.179
+        "ttfa_s": 0.41,
+        "rtf": 0.08
       },
       {
         "sentence": "slower",
-        "ttfa_s": 0.391,
-        "rtf": 0.135
+        "ttfa_s": 0.301,
+        "rtf": 0.097
       },
       {
         "sentence": "homograph",
-        "ttfa_s": 0.566,
-        "rtf": 0.17
+        "ttfa_s": 0.3,
+        "rtf": 0.084
       },
       {
         "sentence": "ezafe",
-        "ttfa_s": 0.416,
-        "rtf": 0.124
+        "ttfa_s": 0.313,
+        "rtf": 0.089
       },
       {
         "sentence": "halfspace",
-        "ttfa_s": 0.459,
-        "rtf": 0.133
+        "ttfa_s": 0.381,
+        "rtf": 0.105
       },
       {
         "sentence": "surprise",
-        "ttfa_s": 0.095,
-        "rtf": 0.119
+        "ttfa_s": 0.085,
+        "rtf": 0.101
       },
       {
         "sentence": "tutor",
-        "ttfa_s": 0.589,
-        "rtf": 0.133
+        "ttfa_s": 0.355,
+        "rtf": 0.08
       },
       {
         "sentence": "backchannel",
-        "ttfa_s": 0.161,
-        "rtf": 0.14
+        "ttfa_s": 0.14,
+        "rtf": 0.103
       },
       {
         "sentence": "comfort",
-        "ttfa_s": 0.496,
-        "rtf": 0.164
+        "ttfa_s": 0.228,
+        "rtf": 0.095
       }
     ]
   },
   "reza_ibrahim": {
-    "ttfa_p50_s": 0.486,
-    "rtf_p50": 0.14,
+    "ttfa_p50_s": 0.32,
+    "rtf_p50": 0.091,
     "per_sentence": [
       {
         "sentence": "greet",
-        "ttfa_s": 0.091,
-        "rtf": 0.133
+        "ttfa_s": 0.062,
+        "rtf": 0.121
       },
       {
         "sentence": "weather",
-        "ttfa_s": 1.348,
-        "rtf": 0.2
+        "ttfa_s": 0.585,
+        "rtf": 0.083
       },
       {
         "sentence": "slower",
-        "ttfa_s": 0.477,
-        "rtf": 0.142
+        "ttfa_s": 0.325,
+        "rtf": 0.09
       },
       {
         "sentence": "homograph",
-        "ttfa_s": 0.474,
-        "rtf": 0.146
+        "ttfa_s": 0.267,
+        "rtf": 0.083
       },
       {
         "sentence": "ezafe",
-        "ttfa_s": 0.495,
-        "rtf": 0.122
+        "ttfa_s": 0.336,
+        "rtf": 0.079
       },
       {
         "sentence": "halfspace",
-        "ttfa_s": 0.516,
-        "rtf": 0.138
+        "ttfa_s": 0.397,
+        "rtf": 0.106
       },
       {
         "sentence": "surprise",
-        "ttfa_s": 0.088,
-        "rtf": 0.137
+        "ttfa_s": 0.08,
+        "rtf": 0.092
       },
       {
         "sentence": "tutor",
-        "ttfa_s": 0.71,
-        "rtf": 0.119
+        "ttfa_s": 0.493,
+        "rtf": 0.088
       },
       {
         "sentence": "backchannel",
-        "ttfa_s": 0.467,
-        "rtf": 0.19
+        "ttfa_s": 0.149,
+        "rtf": 0.095
       },
       {
         "sentence": "comfort",
-        "ttfa_s": 0.501,
-        "rtf": 0.157
+        "ttfa_s": 0.315,
+        "rtf": 0.105
+      }
+    ]
+  },
+  "cilla_mini_parisa": {
+    "ttfa_p50_s": 0.11,
+    "rtf_p50": 1.5145,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.104,
+        "rtf": 0.457,
+        "whole_sentence_s": 1.016
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.109,
+        "rtf": 1.028,
+        "whole_sentence_s": 4.297
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.358,
+        "rtf": 1.609,
+        "whole_sentence_s": 4.409
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.107,
+        "rtf": 1.963,
+        "whole_sentence_s": 5.536
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.102,
+        "rtf": 1.461,
+        "whole_sentence_s": 4.296
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.111,
+        "rtf": 1.676,
+        "whole_sentence_s": 4.895
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.124,
+        "rtf": 1.568,
+        "whole_sentence_s": 4.421
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.13,
+        "rtf": 1.236,
+        "whole_sentence_s": 4.549
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.357,
+        "rtf": 1.666,
+        "whole_sentence_s": 3.531
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.105,
+        "rtf": 1.388,
+        "whole_sentence_s": 4.83
+      }
+    ]
+  },
+  "cilla_lite_woman": {
+    "ttfa_p50_s": 0.202,
+    "rtf_p50": 0.9165000000000001,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.183,
+        "rtf": 0.618,
+        "whole_sentence_s": 1.285
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.202,
+        "rtf": 0.796,
+        "whole_sentence_s": 3.392
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.27,
+        "rtf": 0.917,
+        "whole_sentence_s": 2.714
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.192,
+        "rtf": 1.116,
+        "whole_sentence_s": 3.148
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.181,
+        "rtf": 0.909,
+        "whole_sentence_s": 2.891
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.202,
+        "rtf": 0.916,
+        "whole_sentence_s": 2.728
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.221,
+        "rtf": 1.023,
+        "whole_sentence_s": 3.09
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.202,
+        "rtf": 0.8,
+        "whole_sentence_s": 3.247
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.267,
+        "rtf": 0.986,
+        "whole_sentence_s": 2.267
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.197,
+        "rtf": 0.92,
+        "whole_sentence_s": 3.534
+      }
+    ]
+  },
+  "cilla_lite_man": {
+    "ttfa_p50_s": 0.195,
+    "rtf_p50": 0.952,
+    "per_sentence": [
+      {
+        "sentence": "greet",
+        "ttfa_s": 0.161,
+        "rtf": 0.575,
+        "whole_sentence_s": 1.024
+      },
+      {
+        "sentence": "weather",
+        "ttfa_s": 0.187,
+        "rtf": 0.752,
+        "whole_sentence_s": 3.114
+      },
+      {
+        "sentence": "slower",
+        "ttfa_s": 0.227,
+        "rtf": 1.0,
+        "whole_sentence_s": 2.661
+      },
+      {
+        "sentence": "homograph",
+        "ttfa_s": 0.19,
+        "rtf": 0.97,
+        "whole_sentence_s": 2.833
+      },
+      {
+        "sentence": "ezafe",
+        "ttfa_s": 0.184,
+        "rtf": 0.923,
+        "whole_sentence_s": 2.639
+      },
+      {
+        "sentence": "halfspace",
+        "ttfa_s": 0.192,
+        "rtf": 0.951,
+        "whole_sentence_s": 2.606
+      },
+      {
+        "sentence": "surprise",
+        "ttfa_s": 0.198,
+        "rtf": 0.953,
+        "whole_sentence_s": 2.344
+      },
+      {
+        "sentence": "tutor",
+        "ttfa_s": 0.223,
+        "rtf": 0.742,
+        "whole_sentence_s": 3.131
+      },
+      {
+        "sentence": "backchannel",
+        "ttfa_s": 0.275,
+        "rtf": 0.995,
+        "whole_sentence_s": 2.248
+      },
+      {
+        "sentence": "comfort",
+        "ttfa_s": 0.2,
+        "rtf": 0.975,
+        "whole_sentence_s": 3.451
       }
     ]
   }

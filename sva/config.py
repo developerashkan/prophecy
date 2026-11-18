@@ -56,6 +56,11 @@ class Profile:
     kokoro_voice: str = "af_heart"
     piper_voice: str = "en_US-lessac-medium"
     cartesia_voice: str | None = None
+    # Persian defaults, chosen 2026-11-18 by round-trip intelligibility (README
+    # "Persian models"); the Persian pipeline itself is weeks 10-12.
+    # Cilla Lite woman voice: CC BY-NC 4.0, personal use only.
+    persian_tts_voice: str = "cilla_lite_woman"
+    persian_stt_model: str = "mehdi-hf/nemotron-asr-streaming-farsi"
     # smart_turn: milestone-1 baseline, commit on Smart Turn alone (fast, cuts off)
     # sequential: wait out the confirmation window, then start the LLM (safe, slow)
     # eager:      start the LLM at the provisional end, hold output until confirmed

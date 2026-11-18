@@ -5,6 +5,7 @@ Sources are the projects' own release locations:
 - Kokoro v1.0 ONNX + voices (kokoro-onnx GitHub release, the URLs Pipecat itself uses)
 - faster-whisper models (Systran / Pipecat defaults, via Hugging Face)
 - Piper voices: English agent voice and the Persian candidates for the listening test
+- Persian defaults: Cilla TTS (gated) and Nemotron Farsi streaming STT
 
 Run:  uv run python scripts/prefetch_models.py
 """
@@ -41,6 +42,14 @@ PIPER_VOICES = [
 
 # ManaTTS-trained Piper voice (MIT model, CC0 data), the report's on-device Persian pick.
 MANA_REPO = "MahtaFetrat/Mana-Persian-Piper"
+
+# Persian TTS and STT. Cilla: CC BY-NC 4.0 (personal use), gated. Nemotron
+# Farsi: OpenMDW-1.1. Both run in side venvs (envs/cilla, envs/fa_asr).
+PERSIAN = [
+    ("mehdi-hf/cilla-lite", MODELS / "tts" / "cilla-lite", None),
+    ("mehdi-hf/cilla-mini", MODELS / "tts" / "cilla-mini", ["phonon/*"]),
+    ("mehdi-hf/nemotron-asr-streaming-farsi", MODELS / "stt" / "nemotron-asr-streaming-farsi", ["*.nemo", "assets/*"]),
+]
 
 
 def _fetch(url: str, dest: Path) -> None:
@@ -100,6 +109,16 @@ def main() -> int:
         print(f"ok   mana ({len(wanted)} files): {wanted}")
     except Exception as e:
         failures.append(f"mana: {e}")
+
+    # Persian defaults (chosen 2026-11-18, see README "Persian models").
+    # Cilla is gated: request access on its Hugging Face page and run
+    # `hf auth login` first. Nemotron Farsi is public (2.5 GB).
+    for repo, dest, skip in PERSIAN:
+        try:
+            snapshot_download(repo, local_dir=dest, ignore_patterns=skip)
+            print(f"ok   {repo}")
+        except Exception as e:
+            failures.append(f"{repo}: {e} (gated? request access on its page, then `hf auth login`)")
 
     if failures:
         print("\nFAILED:")

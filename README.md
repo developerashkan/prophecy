@@ -123,11 +123,77 @@ uv run python -m sva.bot -t webrtc
 
 Then open http://localhost:7860/client. Needs a machine with a microphone; this server has none.
 
+## Persian models
+
+Chosen on 18 Nov 2026 and set as the defaults in `sva/config.py`. The Persian conversation
+pipeline itself is planned for weeks 10–12.
+
+| Role | Model | Licence | On this CPU |
+|---|---|---|---|
+| **TTS** | Cilla Lite, woman's voice (`mehdi-hf/cilla-lite`, Pocket TTS) | CC BY-NC 4.0: personal use only; gated | first streamed audio ≈ 200 ms |
+| TTS, faster | Cilla Mini, parisa voice (`mehdi-hf/cilla-mini`) | same | first streamed audio ≈ 110 ms |
+| **STT** | Nemotron 3.5 streaming, Persian fine-tune (`mehdi-hf/nemotron-asr-streaming-farsi`, 0.6B) | OpenMDW-1.1 | real-time factor 0.31 |
+
+Round-trip test: each voice says the 10 test sentences, and Nemotron transcribes them. A lower
+character error rate (CER) means clearer speech.
+
+| Voice | CER |
+|---|---|
+| cilla_lite_woman | **1.4%** |
+| cilla_lite_man | 2.2% |
+| cilla_mini_parisa | 2.3% |
+| ganji | 4.3% |
+| gyro | 4.7% |
+| mana (previous pick) | 5.0% |
+| amir | 6.8% |
+| reza_ibrahim | 9.9% |
+
+This measures clarity, not naturalness. Native-listener ratings from the blind test below still
+decide naturalness.
+
+Both models need PyTorch, so each runs in its own venv. Cilla is gated: request access on its
+Hugging Face page, then run `hf auth login`.
+
+```bash
+uv venv envs/cilla/.venv --python 3.12
+```
+
+```bash
+uv pip install --python envs/cilla/.venv/Scripts/python.exe "pocket-tts>=4.0.1" typer soundfile msvc-runtime --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match
+```
+
+```bash
+uv venv envs/fa_asr/.venv --python 3.12
+```
+
+```bash
+uv pip install --python envs/fa_asr/.venv/Scripts/python.exe "transformers>=5.18" torch soundfile librosa sentencepiece msvc-runtime --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match
+```
+
+```bash
+uv run python scripts/prefetch_models.py
+```
+
+Round-trip benchmark (writes `listening/persian/asr_roundtrip.json`):
+
+```bash
+envs/fa_asr/.venv/Scripts/python.exe scripts/bench_fa_asr.py
+```
+
+The released `pocket-tts` 4.0.1 loads Cilla Lite fine, even though its card asks for a fork: the
+config flags it needs are in the release, and loading is strict. Cilla sometimes fails to stop
+generating. Its card's `generate_chunk` retries or splits the sentence when that happens, which
+makes some whole-sentence renders slow (up to 5 s). Streaming first audio is unaffected, but a
+live Cilla service needs the same runaway guard.
+
 ## Persian listening test
 
 ```bash
 uv run python -m sva.listening.persian_tts build
 ```
+
+This builds 8 voices per sentence: the 5 Piper voices plus 3 Cilla voices. The Cilla voices are
+skipped if `envs/cilla` or the models are missing.
 
 Open `listening/persian/index.html`, have native speakers rate each clip, collect their
 downloaded `results-*.json` files into `listening/persian/`, then:

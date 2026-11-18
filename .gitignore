@@ -17,3 +17,7 @@ listening/persian/clips/
 listening/persian/key.json
 runs/
 *.log
+
+# Side environments (Cilla TTS needs PyTorch)
+envs/
+listening/persian/_staged/
