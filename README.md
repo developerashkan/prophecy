@@ -1,4 +1,4 @@
-# Prophecy: speculative voice agent, milestones 1–5
+# Prophecy: speculative voice agent, milestones 1–6
 
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
@@ -21,6 +21,11 @@ The twelve-week plan in
 - **Milestone 5** ([MILESTONE5.md](MILESTONE5.md)): latency-triggered fallback ladder. If the cloud LLM
   hasn't produced a first token within 0.8 s, the on-device model races it. After repeated misses, or
   a connection error, a circuit breaker switches to on-device only and says so once.
+- **Milestone 6** ([MILESTONE6.md](MILESTONE6.md)): English-tutoring mode. Say "help me improve my English"
+  (or the Persian equivalent) and replies become short practice turns that recast your mistakes in
+  the flow of conversation. "Speak slower" and similar requests are honoured, the settings persist
+  across sessions, and a practice report follows each session. It adds no latency: at most 103 µs
+  per turn.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -189,6 +194,20 @@ uv run python scripts/shaped_proxy.py --fake --rtt 0.12 --stall-p 0.3 --stall-se
 `scripts/m5_smoke.ps1` runs the milestone 5 check: the same 5 utterances with and without the
 ladder on a lossy link, then offline.
 
+## English-tutoring mode (milestone 6)
+
+On by default (`SVA_TUTOR=0` turns the lane off). It stays inactive until you ask for practice.
+Durable settings are saved in `data/tutor_profile.json`, and after each live call the practice
+report goes to `data/tutor/report-*.md`. Replay check:
+
+```bash
+uv run python -m sva.harness.corpus tutor
+```
+
+```bash
+uv run python -m sva.harness.run --corpus corpus/en_tutor --label m6_tutor --tutor-report
+```
+
 ## Talk to it live
 
 ```bash
@@ -285,4 +304,4 @@ uv run pytest -q
 ## Not yet built (by design)
 
 Ladder switching for STT and TTS (cloud Deepgram/Cartesia to local) needs cloud keys to test.
-Tutoring, tone/wellbeing and the Persian pipeline are milestones 6–8. Persian STT and the Persian conversation pipeline are weeks 10–12.
+Tone/wellbeing (milestone 7) and the Persian pipeline (milestone 8) are next. Persian STT and the Persian conversation pipeline are weeks 10–12.

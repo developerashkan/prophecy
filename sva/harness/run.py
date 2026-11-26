@@ -183,6 +183,19 @@ async def run_once(args) -> Path:
     }
     (out / "summary.json").write_text(json.dumps({"meta": meta, "summary": summary}, indent=2), encoding="utf-8")
     (out / "summary.md").write_text(render_md(meta, summary, rows), encoding="utf-8")
+    tutor = getattr(task, "sva_tutor", None)
+    if tutor is not None:
+        summary_tutor = {"stats": tutor.stats, "profile": tutor.profile.effective(), "changes": tutor.profile.log,
+                         "verbatim": tutor.verbatim}
+        (out / "tutor.json").write_text(json.dumps(summary_tutor, indent=2, ensure_ascii=False), encoding="utf-8")
+        if args.tutor_report and tutor.verbatim:
+            from sva.tutor.report import build_report, openai_asker
+            from sva.tutor.report import render_md as render_tutor_md
+
+            replies = [m for m in messages]
+            report = build_report(tutor.profile, tutor.verbatim, replies, openai_asker(profile.local_llm_url))
+            (out / "tutor_report.md").write_text(render_tutor_md(report), encoding="utf-8")
+            (out / "tutor_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     print((out / "summary.md").read_text(encoding="utf-8"))
     return out
 
@@ -309,6 +322,8 @@ def main(argv=None):
     ap.add_argument("--barge-secs", type=float)
     ap.add_argument("--stt-streaming", choices=["on", "off"])
     ap.add_argument("--branches", choices=["A", "AB"])
+    ap.add_argument("--tutor-report", action="store_true",
+                    help="after the run, write the practice report (grammar by vote on the local LLM)")
     ap.add_argument("--llm-deadline", type=float, help="ladder: first-token deadline before the local model races")
     ap.add_argument("--speculation", choices=["llm", "audio"], help="where an eager reply waits (milestone 4)")
     ap.add_argument("--label", help="suffix for the run folder, e.g. the arm name")

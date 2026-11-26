@@ -47,6 +47,8 @@ from sva.playback import PlaybackGate
 from sva.speculation import SpeculationRelay, install_audio_speculation
 from sva.services import build_llm, build_stt, build_tts
 from sva.text import install_first_clause
+from sva.tutor.lane import PolicyInjector, TutorState, TutorTap
+from sva.tutor.profile import TutorProfile
 from sva.turns import LocalTurnService
 
 # Audio rates. 16 kHz in (what VAD, Smart Turn and the STT read); 24 kHz out.
@@ -63,6 +65,8 @@ def build_task(
     observers: list | None = None,
     extra_processors_before_output: list | None = None,
     idle_timeout_secs: float | None = 300,
+    tutor_profile: TutorProfile | None = None,
+    persist_tutor: bool = False,
 ) -> tuple[PipelineTask, LLMContext]:
     if profile.turn_mode not in TURN_MODES:
         raise ValueError(f"turn_mode must be one of {TURN_MODES}, got {profile.turn_mode!r}")
@@ -105,6 +109,12 @@ def build_task(
     elif profile.speculation not in ("llm", "audio"):
         raise ValueError(f"speculation must be llm or audio, got {profile.speculation!r}")
 
+    tutor_state = tap = injector = None
+    if profile.tutor and turn_service is not None:
+        tutor_state = TutorState(profile=tutor_profile or TutorProfile())
+        tap = TutorTap(tutor_state, tts=tts, turn_service=turn_service, persist=persist_tutor)
+        injector = PolicyInjector(tutor_state)
+
     context = LLMContext()
     # Empty turns here come from overlaps the turn service dropped on purpose
     # (a long "mm-hmm", a bare "hold on"): staying quiet is right, so Pipecat's
@@ -119,7 +129,9 @@ def build_task(
         VADProcessor(vad_analyzer=SileroVADAnalyzer()),
         stt,
         *([turn_service] if turn_service else []),
+        *([tap] if tap else []),
         aggregators.user(),
+        *([injector] if injector else []),
         llm,
         *([relay] if relay else []),
         tts,
@@ -144,4 +156,5 @@ def build_task(
     task.sva_llm = llm
     task.sva_playback = playback
     task.sva_relay = relay
+    task.sva_tutor = tutor_state
     return task, context

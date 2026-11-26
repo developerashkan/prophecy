@@ -215,6 +215,35 @@ def build_overlap(out: Path = OVERLAP_CORPUS, seed: int = 11) -> Path:
     return out
 
 
+TUTOR_CORPUS = ROOT / "corpus" / "en_tutor"
+# A short practice session: ask for practice, make mistakes, ask to slow down.
+TUTOR_TURNS = [
+    ("ask", "Can you help me improve my English?"),
+    ("market", "Yesterday I go to the market and buyed some apples."),
+    ("slower", "Please speak slower."),
+    ("friend", "My friend don't like cooking, so we eats outside a lot."),
+]
+
+
+def build_tutor(out: Path = TUTOR_CORPUS) -> Path:
+    from kokoro_onnx import Kokoro
+
+    kokoro = Kokoro(str(MODELS / "kokoro" / "kokoro-v1.0.onnx"), str(MODELS / "kokoro" / "voices-v1.0.bin"))
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = []
+    for i, (tid, text) in enumerate(TUTOR_TURNS):
+        a, sr = kokoro.create(text, voice=VOICES[1], speed=0.95, lang="en-us")
+        x = _trim(_to16k(np.asarray(a, dtype=np.float32), sr), RATE)
+        speech_end = len(x) / RATE
+        x = np.concatenate([x, np.zeros(int(0.3 * RATE), np.float32)])
+        x = np.clip(x / max(1.0, float(np.max(np.abs(x)))) * 0.9, -1, 1)
+        sf.write(out / f"{i}_{tid}.wav", x, RATE, subtype="PCM_16")
+        manifest.append({"id": f"{i}_{tid}", "file": f"{i}_{tid}.wav", "text": text, "tags": ["tutor"],
+                         "speech_end_s": round(speech_end, 3)})
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return out
+
+
 def load(folder: Path = CORPUS, tags: list[str] | None = None, limit: int | None = None) -> list[Utterance]:
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     items = [m for m in manifest if not tags or set(m["tags"]) & set(tags)]
@@ -234,4 +263,5 @@ def load(folder: Path = CORPUS, tags: list[str] | None = None, limit: int | None
 if __name__ == "__main__":
     import sys
 
-    print(build_overlap() if sys.argv[1:] == ["overlap"] else build())
+    arg = sys.argv[1:]
+    print(build_overlap() if arg == ["overlap"] else build_tutor() if arg == ["tutor"] else build())

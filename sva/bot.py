@@ -35,7 +35,9 @@ async def bot(runner_args: RunnerArguments):
             audio_out_sample_rate=OUT_RATE,
         ),
     )
-    task, _ = build_task(transport, profile)
+    from sva.tutor.profile import TutorProfile
+
+    task, context = build_task(transport, profile, tutor_profile=TutorProfile.load(), persist_tutor=True)
 
     @transport.event_handler("on_client_disconnected")
     async def _gone(_transport, _client):
@@ -44,6 +46,30 @@ async def bot(runner_args: RunnerArguments):
     runner = WorkerRunner(handle_sigint=runner_args.handle_sigint)
     await runner.add_workers(task)
     await runner.run()
+    await _write_tutor_report(task, context, profile)
+
+
+async def _write_tutor_report(task, context, profile):
+    """After the call: the practice report (grammar by vote), then end session-scoped settings."""
+    import asyncio
+    from datetime import datetime
+
+    from sva.config import ROOT
+    from sva.tutor.report import build_report, openai_asker, render_md
+
+    state = getattr(task, "sva_tutor", None)
+    if state is None or not state.verbatim:
+        return
+    replies = [m["content"] for m in context.get_messages()
+               if isinstance(m, dict) and m.get("role") == "assistant" and isinstance(m.get("content"), str)]
+    ask = openai_asker(profile.local_llm_url) if state.profile.get("goal") == "tutoring" else None
+    report = await asyncio.to_thread(build_report, state.profile, state.verbatim, replies, ask)
+    out = ROOT / "data" / "tutor" / f"report-{datetime.now():%Y%m%d-%H%M%S}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_md(report), encoding="utf-8")
+    state.profile.end_session()
+    state.profile.save()
+    logger.info(f"practice report: {out}")
 
 
 if __name__ == "__main__":

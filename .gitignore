@@ -21,3 +21,6 @@ runs/
 # Side environments (Cilla TTS needs PyTorch)
 envs/
 listening/persian/_staged/
+
+# On-device user data (tutor profile)
+data/

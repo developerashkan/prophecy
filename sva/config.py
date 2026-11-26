@@ -97,6 +97,9 @@ class Profile:
     primary_llm_url: str = "http://127.0.0.1:8090/v1"
     primary_llm_model: str = "local"
     llm_deadline_secs: float = 0.8
+    # Milestone 6: the English-tutoring lane (inactive until the user asks for
+    # practice; sequential and eager modes).
+    tutor: bool = True
     # Milestone 3 (sequential and eager modes only).
     overlap: bool = True
     barge_secs: float = 1.0
@@ -148,6 +151,7 @@ def load_profile(**overrides) -> Profile:
         primary_llm_url=_env("SVA_PRIMARY_LLM_URL", Profile.primary_llm_url),
         primary_llm_model=_env("SVA_PRIMARY_LLM_MODEL", Profile.primary_llm_model),
         llm_deadline_secs=float(_env("SVA_LLM_DEADLINE_SECS", str(Profile.llm_deadline_secs))),
+        tutor=_env("SVA_TUTOR", "1") not in ("0", "false", "no"),
         overlap=_env("SVA_OVERLAP", "1") not in ("0", "false", "no"),
         barge_secs=float(_env("SVA_BARGE_SECS", str(Profile.barge_secs))),
         continuers=_env("SVA_CONTINUERS", "1") not in ("0", "false", "no"),
