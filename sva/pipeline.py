@@ -47,6 +47,9 @@ from sva.playback import PlaybackGate
 from sva.speculation import SpeculationRelay, install_audio_speculation
 from sva.services import build_llm, build_stt, build_tts
 from sva.text import install_first_clause
+from sva.affect.lane import AffectTap
+from sva.affect.tone import ToneTracker, ToneWorker
+from sva.affect.wellbeing import WellbeingWorker
 from sva.tutor.lane import PolicyInjector, TutorState, TutorTap
 from sva.tutor.profile import TutorProfile
 from sva.turns import LocalTurnService
@@ -67,6 +70,7 @@ def build_task(
     idle_timeout_secs: float | None = 300,
     tutor_profile: TutorProfile | None = None,
     persist_tutor: bool = False,
+    wellbeing_data_dir=None,
 ) -> tuple[PipelineTask, LLMContext]:
     if profile.turn_mode not in TURN_MODES:
         raise ValueError(f"turn_mode must be one of {TURN_MODES}, got {profile.turn_mode!r}")
@@ -109,11 +113,18 @@ def build_task(
     elif profile.speculation not in ("llm", "audio"):
         raise ValueError(f"speculation must be llm or audio, got {profile.speculation!r}")
 
-    tutor_state = tap = injector = None
-    if profile.tutor and turn_service is not None:
+    tutor_state = tap = injector = affect = None
+    if turn_service is not None:
+        tone = ToneTracker(enabled=profile.tone, announce=profile.tone)
+        tone_worker = ToneWorker()
+        wellbeing = WellbeingWorker(data_dir=wellbeing_data_dir) if profile.wellbeing else None
+        affect = AffectTap(turn_service=turn_service, tone=tone, tone_worker=tone_worker, wellbeing=wellbeing,
+                           safety_scripts=profile.safety_scripts, playback=playback)
+        # The tutor state also carries the profile the tone hint reads (tutoring or not).
         tutor_state = TutorState(profile=tutor_profile or TutorProfile())
-        tap = TutorTap(tutor_state, tts=tts, turn_service=turn_service, persist=persist_tutor)
-        injector = PolicyInjector(tutor_state)
+        if profile.tutor:
+            tap = TutorTap(tutor_state, tts=tts, turn_service=turn_service, persist=persist_tutor)
+        injector = PolicyInjector(tutor_state, tone=tone)
 
     context = LLMContext()
     # Empty turns here come from overlaps the turn service dropped on purpose
@@ -129,6 +140,7 @@ def build_task(
         VADProcessor(vad_analyzer=SileroVADAnalyzer()),
         stt,
         *([turn_service] if turn_service else []),
+        *([affect] if affect else []),
         *([tap] if tap else []),
         aggregators.user(),
         *([injector] if injector else []),
@@ -157,4 +169,5 @@ def build_task(
     task.sva_playback = playback
     task.sva_relay = relay
     task.sva_tutor = tutor_state
+    task.sva_affect = affect
     return task, context

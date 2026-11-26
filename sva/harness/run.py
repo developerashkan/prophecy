@@ -66,6 +66,8 @@ async def run_once(args) -> Path:
         stt_streaming=None if args.stt_streaming is None else args.stt_streaming == "on",
         branches=args.branches,
         llm_deadline_secs=args.llm_deadline,
+        tone=None if args.tone is None else args.tone == "on",
+        wellbeing=None if args.wellbeing is None else args.wellbeing == "on",
     )
     utterances = load(Path(args.corpus), tags=args.tags, limit=args.limit)
     if not utterances:
@@ -80,7 +82,15 @@ async def run_once(args) -> Path:
         reply_complete=observer.reply_complete,
     )
     transport = ReplayTransport(user, IN_RATE, OUT_RATE)
-    task, context = build_task(transport, profile, observers=[observer], idle_timeout_secs=None)
+    import os
+    import tempfile
+
+    wb_dir = None
+    if profile.wellbeing:
+        os.environ.setdefault("SVA_WELLBEING_PASSPHRASE", "replay-only")  # throwaway store, deleted below
+        wb_dir = Path(tempfile.mkdtemp(prefix="sva_wb_"))
+    task, context = build_task(transport, profile, observers=[observer], idle_timeout_secs=None,
+                               wellbeing_data_dir=wb_dir)
 
     async def stop_when_done():
         await user.done.wait()
@@ -183,6 +193,17 @@ async def run_once(args) -> Path:
     }
     (out / "summary.json").write_text(json.dumps({"meta": meta, "summary": summary}, indent=2), encoding="utf-8")
     (out / "summary.md").write_text(render_md(meta, summary, rows), encoding="utf-8")
+    affect = getattr(task, "sva_affect", None)
+    if affect is not None:
+        aff = {"stats": affect.stats, "scripts": affect.scripts,
+               "tone": {"enabled": affect.tone.enabled, "state": affect.tone.state, "log": affect.tone.log}
+               if affect.tone else None,
+               "wellbeing_turns": affect._wellbeing.turns if affect._wellbeing else None}
+        (out / "affect.json").write_text(json.dumps(aff, indent=2, ensure_ascii=False), encoding="utf-8")
+    if wb_dir is not None:
+        import shutil
+
+        shutil.rmtree(wb_dir, ignore_errors=True)
     tutor = getattr(task, "sva_tutor", None)
     if tutor is not None:
         summary_tutor = {"stats": tutor.stats, "profile": tutor.profile.effective(), "changes": tutor.profile.log,
@@ -322,6 +343,9 @@ def main(argv=None):
     ap.add_argument("--barge-secs", type=float)
     ap.add_argument("--stt-streaming", choices=["on", "off"])
     ap.add_argument("--branches", choices=["A", "AB"])
+    ap.add_argument("--tone", choices=["on", "off"], help="tone hint lane from the start (milestone 7)")
+    ap.add_argument("--wellbeing", choices=["on", "off"],
+                    help="wellbeing shadow channel; replays use a throwaway encrypted store in the run folder")
     ap.add_argument("--tutor-report", action="store_true",
                     help="after the run, write the practice report (grammar by vote on the local LLM)")
     ap.add_argument("--llm-deadline", type=float, help="ladder: first-token deadline before the local model races")

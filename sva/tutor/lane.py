@@ -148,15 +148,21 @@ class TutorTap(FrameProcessor):
 class PolicyInjector(FrameProcessor):
     """Before the LLM: give each inference the current policy, on a copy of the context."""
 
-    def __init__(self, state: TutorState, **kwargs):
+    def __init__(self, state: TutorState, tone=None, **kwargs):
         super().__init__(**kwargs)
         self.state = state
+        self.tone = tone  # sva.affect.tone.ToneTracker, or None
 
     async def process_frame(self, frame: Frame, direction: FrameDirection):
         await super().process_frame(frame, direction)
         if isinstance(frame, LLMContextFrame) and direction == FrameDirection.DOWNSTREAM:
             t = time.perf_counter()
             policy = self.state.policy(speculative=frame.speculation)
+            if self.tone is not None:
+                tutoring = self.state.profile.preview(self.state.pending if frame.speculation else [])["goal"] == "tutoring"
+                hint = self.tone.hint(tutoring=tutoring)
+                if hint:
+                    policy = f"{policy} [Tone hint] {hint}" if policy else f"[Tone hint] {hint}"
             if policy:
                 frame = LLMContextFrame(context=with_policy(frame.context, policy), speculation=frame.speculation)
                 self.state.stats["injections"] += 1
@@ -169,7 +175,8 @@ class PolicyInjector(FrameProcessor):
 def with_policy(context: LLMContext, policy: str) -> LLMContext:
     """A copy of the context with the policy note before the last user message."""
     msgs = list(context.messages)
-    note = {"role": "system", "content": f"[Tutor mode] {policy}"}
+    label = "" if policy.startswith("[Tone hint]") else "[Tutor mode] "
+    note = {"role": "system", "content": f"{label}{policy}"}
     idx = next((i for i in range(len(msgs) - 1, -1, -1)
                 if isinstance(msgs[i], dict) and msgs[i].get("role") == "user"), len(msgs))
     msgs.insert(idx, note)

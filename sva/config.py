@@ -25,6 +25,10 @@ Environment variables:
                         at playback (milestone 4, default)
     SVA_BRANCHES        A | AB   speculation branches: AB adds an early launch on the last partial
     SVA_STT_STREAMING   1 | 0   streaming Moonshine: partials and a faster final (default: 1)
+    SVA_TONE            1 | 0   tone hints on from the start (default 0; the user can also say "turn on tone")
+    SVA_WELLBEING       1 | 0   voice-biomarker conversation channel, shadow mode (default 0; needs
+                        SVA_WELLBEING_PASSPHRASE for the encrypted store)
+    SVA_SAFETY_SCRIPTS  1 | 0   fixed replies to self-harm or red-flag symptoms in the user's words (default 1)
     SVA_OVERLAP         1 | 0   pause-decide-resume when the user talks over a reply (default: 1)
     SVA_BARGE_SECS      overlap speech that counts as a barge-in (default: 1.0)
     SVA_CONTINUERS      1 | 0   quiet "mm-hm" at mid-turn pauses (default: 1)
@@ -100,6 +104,11 @@ class Profile:
     # Milestone 6: the English-tutoring lane (inactive until the user asks for
     # practice; sequential and eager modes).
     tutor: bool = True
+    # Milestone 7 side lanes. Tone and wellbeing are opt-in; safety scripts
+    # (fixed replies to self-harm or red-flag symptoms in the user's words) are on.
+    tone: bool = False
+    wellbeing: bool = False
+    safety_scripts: bool = True
     # Milestone 3 (sequential and eager modes only).
     overlap: bool = True
     barge_secs: float = 1.0
@@ -152,6 +161,9 @@ def load_profile(**overrides) -> Profile:
         primary_llm_model=_env("SVA_PRIMARY_LLM_MODEL", Profile.primary_llm_model),
         llm_deadline_secs=float(_env("SVA_LLM_DEADLINE_SECS", str(Profile.llm_deadline_secs))),
         tutor=_env("SVA_TUTOR", "1") not in ("0", "false", "no"),
+        tone=_env("SVA_TONE", "0") not in ("0", "false", "no"),
+        wellbeing=_env("SVA_WELLBEING", "0") not in ("0", "false", "no"),
+        safety_scripts=_env("SVA_SAFETY_SCRIPTS", "1") not in ("0", "false", "no"),
         overlap=_env("SVA_OVERLAP", "1") not in ("0", "false", "no"),
         barge_secs=float(_env("SVA_BARGE_SECS", str(Profile.barge_secs))),
         continuers=_env("SVA_CONTINUERS", "1") not in ("0", "false", "no"),

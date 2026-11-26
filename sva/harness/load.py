@@ -23,7 +23,8 @@ def _is_agent(p: psutil.Process, own: int) -> bool:
         if p.pid == own:
             return True
         cmd = " ".join(p.cmdline())
-        return "local_llm.py" in cmd or "sva.harness" in cmd
+        # The agent: the harness, the local LLM, and the side-lane workers.
+        return any(k in cmd for k in ("local_llm.py", "sva.harness", "tone_worker.py", "wellbeing_worker.py"))
     except (psutil.Error, OSError):
         return False
 

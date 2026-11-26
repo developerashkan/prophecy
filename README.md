@@ -1,4 +1,4 @@
-# Prophecy: speculative voice agent, milestones 1–6
+# Prophecy: speculative voice agent, milestones 1–7
 
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
@@ -26,6 +26,11 @@ The twelve-week plan in
   the flow of conversation. "Speak slower" and similar requests are honoured, the settings persist
   across sessions, and a practice report follows each session. It adds no latency: at most 103 µs
   per turn.
+- **Milestone 7** ([MILESTONE7.md](MILESTONE7.md)): side lanes. Opt-in tone hints make the agent gentler and
+  briefer when you sound low or tense, and never name a feeling. An opt-in wellbeing channel feeds
+  conversation turns to the voice-biomarker engine in shadow mode, storing derived numbers only. Fixed
+  safety scripts answer self-harm or red-flag symptoms in your words. The lane models run in background
+  processes, so replies never wait for them.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -208,6 +213,19 @@ uv run python -m sva.harness.corpus tutor
 uv run python -m sva.harness.run --corpus corpus/en_tutor --label m6_tutor --tutor-report
 ```
 
+## Tone, wellbeing and safety (milestone 7)
+
+| Lane | Default | Switch | What it does |
+|---|---|---|---|
+| Tone hints | off | say "turn on tone hints", or `SVA_TONE=1` | Arousal/valence per turn (audeering wav2vec2, side process), smoothed with hysteresis. Gentler, briefer replies when you sound low or tense |
+| Wellbeing (shadow) | off | `SVA_WELLBEING=1` plus `SVA_WELLBEING_PASSPHRASE` | Speaking rate, pauses and pitch range per turn go into the voice-biomarker engine as their own channel. Status is logged only |
+| Safety scripts | on | `SVA_SAFETY_SCRIPTS=0` | Self-harm or red-flag symptoms in your words get a fixed script, not an LLM reply |
+
+The consent wording and the safety scripts, both drafts for review, are in
+[docs/consent_and_safety.md](docs/consent_and_safety.md). The tone model goes in
+`models/tone/audeering-msp-dim` (CC BY-NC-SA 4.0) and runs in `envs/fa_asr`. The wellbeing worker
+runs with the voice-biomarker project's own venv.
+
 ## Talk to it live
 
 ```bash
@@ -304,4 +322,4 @@ uv run pytest -q
 ## Not yet built (by design)
 
 Ladder switching for STT and TTS (cloud Deepgram/Cartesia to local) needs cloud keys to test.
-Tone/wellbeing (milestone 7) and the Persian pipeline (milestone 8) are next. Persian STT and the Persian conversation pipeline are weeks 10–12.
+The Persian pipeline (milestone 8) is next. Persian STT and the Persian conversation pipeline are weeks 10–12.
