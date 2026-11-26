@@ -14,6 +14,11 @@ def build_stt(p: Profile):
         from pipecat.services.deepgram.stt import DeepgramSTTService
 
         return DeepgramSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
+    if p.stt == "moonshine" and p.stt_streaming and "streaming" in p.moonshine_model:
+        # Milestone 4: partial transcripts and a final ~0.35 s sooner than batch.
+        from sva.stt_stream import StreamingMoonshineSTT
+
+        return StreamingMoonshineSTT(model=p.moonshine_model)
     if p.stt == "moonshine":
         from pipecat.services.moonshine.stt import MoonshineSTTService
         from pipecat.transcriptions.language import Language

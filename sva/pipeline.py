@@ -44,6 +44,7 @@ from pipecat.turns.user_turn_strategies import (
 from sva.config import Profile
 from sva.continuers import ContinuerBank
 from sva.playback import PlaybackGate
+from sva.speculation import SpeculationRelay, install_audio_speculation
 from sva.services import build_llm, build_stt, build_tts
 from sva.text import install_first_clause
 from sva.turns import LocalTurnService
@@ -79,13 +80,16 @@ def build_task(
             stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3())]
         )
     else:
-        playback = PlaybackGate() if (profile.overlap or profile.continuers) else None
+        audio_spec = profile.turn_mode == "eager" and profile.speculation == "audio"
+        playback = PlaybackGate() if (profile.overlap or profile.continuers or audio_spec) else None
         continuers = ContinuerBank.load(profile.piper_voice, OUT_RATE) if profile.continuers else None
         turn_service = LocalTurnService(
             turn_analyzer=LocalSmartTurnAnalyzerV3(),
             eager=profile.turn_mode == "eager",
             confirm_secs=profile.confirm_secs,
             playback=playback,
+            hold_audio=audio_spec,
+            early="B" in profile.branches,
             # Off: a user starting over a reply interrupts it at once (Pipecat's
             # default); the gate then only plays continuers.
             overlap=profile.overlap,
@@ -93,6 +97,13 @@ def build_task(
             continuers=continuers,
         )
         strategies = EagerUserTurnStrategies() if profile.turn_mode == "eager" else ExternalUserTurnStrategies()
+
+    relay = None
+    if profile.turn_mode == "eager" and profile.speculation == "audio":
+        install_audio_speculation(llm)
+        relay = SpeculationRelay()
+    elif profile.speculation not in ("llm", "audio"):
+        raise ValueError(f"speculation must be llm or audio, got {profile.speculation!r}")
 
     context = LLMContext()
     # Empty turns here come from overlaps the turn service dropped on purpose
@@ -110,6 +121,7 @@ def build_task(
         *([turn_service] if turn_service else []),
         aggregators.user(),
         llm,
+        *([relay] if relay else []),
         tts,
         *(extra_processors_before_output or []),
         *([playback] if playback else []),
@@ -131,4 +143,5 @@ def build_task(
     task.sva_turn_service = turn_service  # exposed for the harness's speculation stats
     task.sva_llm = llm
     task.sva_playback = playback
+    task.sva_relay = relay
     return task, context

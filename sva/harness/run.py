@@ -62,6 +62,9 @@ async def run_once(args) -> Path:
         overlap=None if args.overlap is None else args.overlap == "on",
         continuers=None if args.continuers is None else args.continuers == "on",
         barge_secs=args.barge_secs,
+        speculation=args.speculation,
+        stt_streaming=None if args.stt_streaming is None else args.stt_streaming == "on",
+        branches=args.branches,
     )
     utterances = load(Path(args.corpus), tags=args.tags, limit=args.limit)
     if not utterances:
@@ -106,6 +109,9 @@ async def run_once(args) -> Path:
     turn_service = getattr(task, "sva_turn_service", None)
     if turn_service:
         summary["turn_service_stats"] = dict(turn_service.stats)
+    relay = getattr(task, "sva_relay", None)
+    if relay:
+        summary["relay"] = {"cancels": relay.cancels, "dropped_frames": relay.dropped}
     messages = []
     for m in context.get_messages():
         if isinstance(m, dict) and m.get("role") == "assistant":
@@ -134,6 +140,17 @@ async def run_once(args) -> Path:
     with open(out / "turns.jsonl", "w", encoding="utf-8") as f:
         for r in rows:
             f.write(json.dumps(r.to_dict(), ensure_ascii=False) + "\n")
+    # Raw stage timeline (seconds from the first input chunk), for debugging.
+    with open(out / "events.jsonl", "w", encoding="utf-8") as f:
+        timeline = [(e.t, e.kind, e.detail[:80]) for e in observer.events]
+        timeline += [(t, "gate_" + a, "") for t, a in (playback.actions if playback else [])]
+        timeline += [(t, "turn_" + d, "") for t, d in (turn_service.decisions if turn_service else [])]
+        for t in user.turns:
+            timeline.append((t.t_speech_end, "USER_SPEECH_END", t.id))
+            if t.t_bot_onset:
+                timeline.append((t.t_bot_onset, "BOT_ONSET", t.id))
+        for t, kind, detail in sorted(timeline):
+            f.write(json.dumps({"t": round(t - t0, 4), "kind": kind, "detail": detail}, ensure_ascii=False) + "\n")
 
     meta = {
         "profile": profile.to_dict(),
@@ -268,6 +285,9 @@ def main(argv=None):
     ap.add_argument("--overlap", choices=["on", "off"], help="pause-decide-resume (milestone 3)")
     ap.add_argument("--continuers", choices=["on", "off"])
     ap.add_argument("--barge-secs", type=float)
+    ap.add_argument("--stt-streaming", choices=["on", "off"])
+    ap.add_argument("--branches", choices=["A", "AB"])
+    ap.add_argument("--speculation", choices=["llm", "audio"], help="where an eager reply waits (milestone 4)")
     ap.add_argument("--label", help="suffix for the run folder, e.g. the arm name")
     ap.add_argument("--response-gap", type=float, default=0.8)
     ap.add_argument("--reply-timeout", type=float, default=15.0)

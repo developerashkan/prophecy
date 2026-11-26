@@ -49,6 +49,16 @@ A turn opened by a barge-in whose whole transcript is a bare backchannel or
 stop phrase ("Mm-hmm.", "Hold on.") is committed empty, so the LLM does not
 answer it.
 
+Milestone 4: branch B (``early=True``)
+--------------------------------------
+With a streaming STT, the latest partial transcript is in hand when the VAD
+stops, 0.2-0.5 s before the final. If Smart Turn says COMPLETE, the
+speculation launches on that partial at once. When the final arrives it is
+compared with the partial (case, punctuation and spacing ignored): equal, the
+early reply stands; different, it is withdrawn and branch A relaunches on the
+final. Only one speculation is ever in flight (Pipecat's rule), so this is
+sequential re-speculation, never two parallel replies.
+
 Continuers: when the user pauses mid-turn and Smart Turn says INCOMPLETE (they
 are keeping the floor), after ``continuer_after_secs`` of silence the service
 plays a quiet pre-rendered "mm-hm". Rules from the report: only after the user
@@ -103,6 +113,12 @@ _BARE = re.compile(
 _MEANINGFUL = {"no", "nope", "not", "why", "what", "how", "who", "when", "where"}
 
 
+def _norm(text: str) -> str:
+    """Like Pipecat's NormalizedMatch: case, punctuation, apostrophes, spacing ignored."""
+    t = re.sub(r"['’]", "", text.casefold())
+    return " ".join(re.sub(r"[^\w\s]", " ", t).split())
+
+
 def is_bare(text: str) -> bool:
     """A backchannel or stop phrase alone, or a tiny non-word fragment.
 
@@ -129,6 +145,8 @@ class LocalTurnService(FrameProcessor):
         incomplete_secs: float = 2.0,
         transcript_timeout_secs: float = 3.0,
         playback=None,
+        hold_audio: bool = False,
+        early: bool = False,
         overlap: bool = True,
         barge_secs: float = 1.0,
         vad_start_secs: float = 0.2,
@@ -161,6 +179,12 @@ class LocalTurnService(FrameProcessor):
         # Overlap handling (milestone 3). ``playback`` is a sva.playback.PlaybackGate.
         self._playback = playback
         self._overlap_enabled = overlap and playback is not None
+        # Audio-level speculation (milestone 4): the reply renders during the
+        # confirmation window and the playback gate holds it until confirmed.
+        self._hold_audio = hold_audio and playback is not None
+        self._early = early and eager
+        self._partial = ""  # latest interim transcript of the current segment
+        self._eager_text = ""  # what the speculation in flight answers
         self._barge_secs = barge_secs
         self._overlap = False  # deciding: paused while the user speaks over a reply
         self._overlap_task: asyncio.Task | None = None
@@ -188,6 +212,7 @@ class LocalTurnService(FrameProcessor):
         # (perf_counter time, decision) for the harness: "pause", "barge",
         # "stop_phrase", "resume", "continuer".
         self.decisions: list[tuple[float, str]] = []
+        self.stats.update({"early": 0, "early_hit": 0, "early_miss": 0})
         self.stats.update({"overlaps": 0, "barge_ins": 0, "stop_phrases": 0, "resumed_playback": 0,
                            "continuers": 0, "dropped_overlap_transcripts": 0})
 
@@ -231,7 +256,8 @@ class LocalTurnService(FrameProcessor):
                 # Held here; the turn's committed transcript is emitted on confirmation.
                 await self._on_segment(frame.text)
         elif isinstance(frame, InterimTranscriptionFrame):
-            pass
+            if self._speaking and not self._overlap and frame.text:
+                self._partial = frame.text
         else:
             await self.push_frame(frame, direction)
 
@@ -365,6 +391,7 @@ class LocalTurnService(FrameProcessor):
     async def _on_speech_start(self, frame: VADUserStartedSpeakingFrame):
         await self._cancel_continuer()
         self._speech_started_at = time.monotonic()
+        self._partial = ""
         if self._overlap_enabled and (self._playback.reply_active or self._fast_paused) and not self._overlap:
             # The user is talking over a reply that is actually playing (a
             # speculation held in the LLM is not "playing"; it is handled below).
@@ -379,6 +406,7 @@ class LocalTurnService(FrameProcessor):
         if self._eager_pending:
             # TurnResumed: the provisional end was wrong, drop what it started.
             self._eager_pending = False
+            self._eager_text = ""
             self.stats["resumed"] += 1
             logger.debug(f"{self}: user resumed, withdrawing the speculative reply")
             await self.push_frame(UserTurnResponseCancelFrame())
@@ -399,6 +427,7 @@ class LocalTurnService(FrameProcessor):
         self._complete = state == EndOfTurnState.COMPLETE
         wait = self._confirm_secs if self._complete else self._incomplete_secs
         self._timer = self.create_task(self._confirm_after(speech_end + wait, speech_end))
+        await self._maybe_early()
         await self._maybe_eager()
         await self._maybe_continuer(speech_end)
 
@@ -406,6 +435,16 @@ class LocalTurnService(FrameProcessor):
         if text and text.strip():
             self._segments.append(text)
         self._awaiting_transcript = False
+        self._partial = ""
+        if self._eager_pending and self._eager_text and _norm(self._eager_text) != _norm(self.text):
+            # Branch B guessed from a partial that the final contradicts.
+            self.stats["early_miss"] += 1
+            self._eager_pending = False
+            self._eager_text = ""
+            logger.debug(f"{self}: early speculation missed, relaunching on the final transcript")
+            await self.push_frame(UserTurnResponseCancelFrame())
+        elif self._eager_pending and self._eager_text:
+            self.stats["early_hit"] += 1
         await self._maybe_eager()
         await self._maybe_commit()
 
@@ -421,13 +460,31 @@ class LocalTurnService(FrameProcessor):
         await self._maybe_commit()
 
     # -- decisions -----------------------------------------------------------
+    async def _maybe_early(self):
+        """Branch B: speculate on the last partial while the final is decoding."""
+        if not self._early or self._eager_pending or not self._turn_open or self._barge_turn:
+            return
+        if self._speaking or not self._complete or not self._awaiting_transcript or not self._partial:
+            return
+        text = " ".join([*(x.strip() for x in self._segments if x.strip()), self._partial.strip()])
+        self._eager_pending = True
+        self._eager_text = text
+        self.stats["eager"] += 1
+        self.stats["early"] += 1
+        if self._hold_audio:
+            self._playback.hold()
+        await self.push_frame(EagerTranscriptionFrame(text, "", time_now_iso8601(), None))
+
     async def _maybe_eager(self):
         if not self._eager or self._eager_pending or not self._turn_open:
             return
         if self._speaking or not self._complete or self._awaiting_transcript or not self.text:
             return
         self._eager_pending = True
+        self._eager_text = ""  # branch A answers the final transcript itself
         self.stats["eager"] += 1
+        if self._hold_audio:
+            self._playback.hold()
         await self.push_frame(EagerTranscriptionFrame(self.text, "", time_now_iso8601(), None))
 
     async def _maybe_commit(self):
@@ -445,6 +502,8 @@ class LocalTurnService(FrameProcessor):
         self._barge_turn = False
         self._turn_open = False
         self._eager_pending = False
+        self._eager_text = ""
+        self._partial = ""
         self._confirm_ready = False
         self._segments = []
         if text:

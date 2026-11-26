@@ -441,3 +441,131 @@ def test_is_bare():
         assert is_bare(t), t
     for t in ["No.", "What?", "Sorry, can you give me the short version?", "Tell me more"]:
         assert not is_bare(t), t
+
+
+# -- milestone 4: audio-level speculation -------------------------------------
+
+
+def test_held_reply_waits_for_confirmation_then_plays_text_after_audio():
+    from pipecat.frames.frames import UserStoppedSpeakingFrame
+
+    async def run():
+        gate, out = _gate()
+        task = asyncio.ensure_future(gate._release_loop())
+        gate.hold()
+        _feed(gate, _audio(0.1), TTSTextFrame("held.", "sentence"))
+        await asyncio.sleep(0.15)
+        nothing = list(out)
+        assert not gate.reply_active, "a held speculation is not a playing reply"
+        base = PlaybackGate.__mro__[1].process_frame
+
+        async def noop(*a, **k):
+            return None
+
+        PlaybackGate.__mro__[1].process_frame = noop
+        try:
+            sent = []
+            orig = gate.push_frame
+
+            async def push(frame, direction=FrameDirection.DOWNSTREAM):
+                if isinstance(frame, UserStoppedSpeakingFrame):
+                    sent.append(frame)
+                else:
+                    await orig(frame, direction)
+
+            gate.push_frame = push
+            await gate.process_frame(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+        finally:
+            PlaybackGate.__mro__[1].process_frame = base
+        _feed(gate, EndFrame())
+        await asyncio.wait_for(task, 2)
+        return nothing, out
+
+    nothing, out = asyncio.run(run())
+    assert nothing == [], "nothing of a held reply leaves before confirmation"
+    kinds = [type(f).__name__ for _, f in out]
+    assert kinds[:5] == ["TTSAudioRawFrame"] * 5 and "TTSTextFrame" in kinds
+
+
+def test_withdrawn_speculation_drops_held_and_in_flight_frames():
+    from pipecat.frames.frames import UserTurnResponseCancelFrame
+
+    async def run():
+        gate, out = _gate()
+        task = asyncio.ensure_future(gate._release_loop())
+        gate.hold()
+        _feed(gate, _audio(0.1))
+        late = _audio(0.1)  # created before the cancel, still on its way to the gate
+        base = PlaybackGate.__mro__[1].process_frame
+
+        async def noop(*a, **k):
+            return None
+
+        PlaybackGate.__mro__[1].process_frame = noop
+        try:
+            await gate.process_frame(UserTurnResponseCancelFrame(), FrameDirection.DOWNSTREAM)
+            await gate.process_frame(late, FrameDirection.DOWNSTREAM)
+            fresh = _audio(0.04)  # the next reply, created after the cancel
+            await gate.process_frame(fresh, FrameDirection.DOWNSTREAM)
+            await gate.process_frame(EndFrame(), FrameDirection.DOWNSTREAM)
+        finally:
+            PlaybackGate.__mro__[1].process_frame = base
+        await asyncio.wait_for(task, 2)
+        return gate, out
+
+    gate, out = asyncio.run(run())
+    played = _audio_secs(out)
+    assert abs(played - 0.04) < 1e-6, f"only the new reply plays, got {played}"
+    assert not gate.holding
+
+
+def test_relay_turns_a_withdrawal_into_a_downstream_stop_and_drops_stragglers():
+    from pipecat.frames.frames import LLMFullResponseStartFrame, LLMTextFrame, UserTurnResponseCancelFrame
+
+    from sva.speculation import SpeculationRelay
+
+    async def run():
+        relay = SpeculationRelay()
+        sent = []
+
+        async def push(frame, direction=FrameDirection.DOWNSTREAM):
+            sent.append((frame, direction))
+
+        relay.push_frame = push
+        base = SpeculationRelay.__mro__[1].process_frame
+
+        async def noop(*a, **k):
+            return None
+
+        SpeculationRelay.__mro__[1].process_frame = noop
+        try:
+            old_start, old_text = LLMFullResponseStartFrame(), LLMTextFrame("stale")
+            await relay.process_frame(UserTurnResponseCancelFrame(), FrameDirection.DOWNSTREAM)
+            await relay.process_frame(old_start, FrameDirection.DOWNSTREAM)  # overtaken by the cancel
+            await relay.process_frame(old_text, FrameDirection.DOWNSTREAM)
+            new_start, new_text = LLMFullResponseStartFrame(), LLMTextFrame("fresh")
+            await relay.process_frame(new_start, FrameDirection.DOWNSTREAM)
+            await relay.process_frame(new_text, FrameDirection.DOWNSTREAM)
+        finally:
+            SpeculationRelay.__mro__[1].process_frame = base
+        return relay, sent
+
+    relay, sent = asyncio.run(run())
+    kinds = [type(f).__name__ for f, _ in sent]
+    assert kinds == ["UserTurnResponseCancelFrame", "InterruptionFrame", "LLMFullResponseStartFrame", "LLMTextFrame"]
+    assert sent[-1][0].text == "fresh" and relay.dropped == 2
+    assert all(d == FrameDirection.DOWNSTREAM for _, d in sent)
+
+
+def test_pass_through_gate_still_tracks_speculation_for_the_tool_gate():
+    from pipecat.frames.frames import LLMFullResponseStartFrame, LLMTextFrame, UserStoppedSpeakingFrame
+
+    from sva.speculation import PassThroughSpeculationGate
+
+    g = PassThroughSpeculationGate()
+    g.begin_speculation(True)
+    assert g.is_speculating
+    for f in (LLMFullResponseStartFrame(), LLMTextFrame("hi")):
+        assert g.process(f, FrameDirection.DOWNSTREAM) == [(f, FrameDirection.DOWNSTREAM)]
+    g.process(UserStoppedSpeakingFrame(), FrameDirection.DOWNSTREAM)
+    assert not g.is_speculating

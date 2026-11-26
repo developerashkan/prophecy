@@ -19,6 +19,10 @@ Environment variables:
     SVA_TURN_MODE       smart_turn | sequential | eager   (default: eager)
     SVA_CONFIRM_SECS    silence after speech that confirms a turn (default: 1.2)
     SVA_FIRST_CLAUSE    1 | 0   flush the first clause of each reply to TTS early (default: 1)
+    SVA_SPECULATION     llm | audio   where an eager reply waits: in the LLM (milestone 2) or rendered,
+                        at playback (milestone 4, default)
+    SVA_BRANCHES        A | AB   speculation branches: AB adds an early launch on the last partial
+    SVA_STT_STREAMING   1 | 0   streaming Moonshine: partials and a faster final (default: 1)
     SVA_OVERLAP         1 | 0   pause-decide-resume when the user talks over a reply (default: 1)
     SVA_BARGE_SECS      overlap speech that counts as a barge-in (default: 1.0)
     SVA_CONTINUERS      1 | 0   quiet "mm-hm" at mid-turn pauses (default: 1)
@@ -74,6 +78,17 @@ class Profile:
     # looks like 900 ms of silence. 0.9 s cut those off in the first smoke run.
     confirm_secs: float = 1.2
     first_clause: bool = True
+    # Milestone 4: "audio" renders the speculative reply during the
+    # confirmation window and holds it at playback; "llm" holds it in the LLM.
+    speculation: str = "audio"
+    # Stream audio into Moonshine (partials + fast final) instead of one batch
+    # call per VAD segment. Needs a *-streaming Moonshine model.
+    stt_streaming: bool = True
+    # Speculation branches (milestone 4, eager mode): "A" speculates on the
+    # final transcript; "AB" also launches early on the last partial at the
+    # VAD stop (needs streaming STT). Branch C (local-vs-cloud hedge) needs a
+    # cloud LLM and is not built on the on-device rung.
+    branches: str = "A"
     # Milestone 3 (sequential and eager modes only).
     overlap: bool = True
     barge_secs: float = 1.0
@@ -117,6 +132,9 @@ def load_profile(**overrides) -> Profile:
         turn_mode=_env("SVA_TURN_MODE", Profile.turn_mode),
         confirm_secs=float(_env("SVA_CONFIRM_SECS", str(Profile.confirm_secs))),
         first_clause=_env("SVA_FIRST_CLAUSE", "1") not in ("0", "false", "no"),
+        speculation=_env("SVA_SPECULATION", Profile.speculation),
+        stt_streaming=_env("SVA_STT_STREAMING", "1") not in ("0", "false", "no"),
+        branches=_env("SVA_BRANCHES", Profile.branches),
         overlap=_env("SVA_OVERLAP", "1") not in ("0", "false", "no"),
         barge_secs=float(_env("SVA_BARGE_SECS", str(Profile.barge_secs))),
         continuers=_env("SVA_CONTINUERS", "1") not in ("0", "false", "no"),

@@ -3,7 +3,7 @@
     uv run python -m sva.harness.paired                 # all four arms, full corpus
     uv run python -m sva.harness.paired --limit 6       # quick check
 
-Arms (milestone 2):
+Arms (milestone 2; milestone 4 adds m3_baseline, single_audio, multi_AB: run with --arms):
     m1_baseline     Smart Turn commits, sentence-level TTS     (milestone 1 as built)
     m1_first_clause Smart Turn commits, first-clause TTS       (isolates the TTS change)
     sequential      1.2 s confirmation, then LLM; first-clause (safe, no speculation)
@@ -37,7 +37,12 @@ ARMS = {
     "m1_first_clause": ["--turn-mode", "smart_turn", "--first-clause", "on"],
     "sequential": ["--turn-mode", "sequential", "--first-clause", "on"],
     "eager": ["--turn-mode", "eager", "--first-clause", "on"],
+    # Milestone 4 keep-or-kill (all eager, first-clause on, milestone 3 features on).
+    "m3_baseline": ["--turn-mode", "eager", "--speculation", "llm", "--stt-streaming", "off", "--branches", "A"],
+    "single_audio": ["--turn-mode", "eager", "--speculation", "audio", "--stt-streaming", "on", "--branches", "A"],
+    "multi_AB": ["--turn-mode", "eager", "--speculation", "audio", "--stt-streaming", "on", "--branches", "AB"],
 }
+M4_ARMS = ["m3_baseline", "single_audio", "multi_AB"]
 
 
 def _latest(label: str, after: set[str]) -> Path:
@@ -107,7 +112,7 @@ def _f(v, d=0):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--arms", nargs="*", default=list(ARMS))
+    ap.add_argument("--arms", nargs="*", default=["m1_baseline", "m1_first_clause", "sequential", "eager"])
     ap.add_argument("--limit", type=int)
     ap.add_argument("--confirm-secs", type=float, default=1.2)
     ap.add_argument("--no-restart-llm", action="store_true", help="use an already running local LLM as is")
@@ -147,7 +152,7 @@ def main(argv=None):
     out = ROOT / "runs" / f"paired_{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     out.mkdir(parents=True, exist_ok=True)
     lines = [
-        "# Paired replay — milestone 2",
+        "# Paired replay",
         "",
         f"Same utterances through every arm; confirmation window {a.confirm_secs} s for the two safe arms.",
         "",
@@ -168,7 +173,8 @@ def main(argv=None):
             f"{load['foreign_cpu_pct_p95']}%{'' if load['clean'] else ' (contaminated)'} |"
         )
 
-    pairs = [("eager", "sequential"), ("eager", "m1_baseline"), ("m1_first_clause", "m1_baseline")]
+    pairs = [("eager", "sequential"), ("eager", "m1_baseline"), ("m1_first_clause", "m1_baseline"),
+             ("multi_AB", "single_audio"), ("single_audio", "m3_baseline"), ("multi_AB", "m3_baseline")]
     deltas = {}
     lines += ["", "## Paired per-utterance deltas (negative = faster)", "",
               "| Comparison | n pairs | median Δ ms | P95-of-arm Δ ms | faster in | IQR of Δ |", "|---|---|---|---|---|---|"]

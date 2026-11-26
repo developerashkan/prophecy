@@ -219,3 +219,61 @@ def test_speculative_tool_call_is_refused_not_executed():
 
 if __name__ == "__main__":
     pytest.main([__file__, "-q"])
+
+
+def test_first_chunk_cut_at_max_words_when_no_clause_mark():
+    agg = FirstClauseAggregator(min_words=4, max_words=6)
+    toks = ["In", " March", ", the", " weather", " in", " Lisbon", " is", " mild", " and", " pleasant", " overall", "."]
+    out = asyncio.run(_collect(agg, toks))
+    assert out[0] == "In March, the weather in Lisbon"
+    assert out[1] == "is mild and pleasant overall."
+
+
+def _early_service(verdicts):
+    svc, pushed = _service(verdicts)
+    svc._early = True
+    return svc, pushed
+
+
+def _interim(svc, text):
+    from pipecat.frames.frames import InterimTranscriptionFrame
+
+    svc._partial = text if svc._speaking else svc._partial
+
+
+def test_branch_b_launches_on_the_partial_and_keeps_it_when_the_final_matches():
+    async def run():
+        svc, pushed = _early_service([EndOfTurnState.COMPLETE])
+        await svc._on_speech_start(VADUserStartedSpeakingFrame(start_secs=0.2))
+        _interim(svc, "what time is it")
+        await svc._on_speech_stop(VADUserStoppedSpeakingFrame(stop_secs=0.0))
+        early = [f for f in pushed if isinstance(f, EagerTranscriptionFrame)]
+        await svc._on_segment("What time is it?")
+        await asyncio.sleep(0.3)
+        return svc, pushed, early
+
+    svc, pushed, early = asyncio.run(run())
+    assert len(early) == 1 and early[0].text == "what time is it", "launched before the final"
+    assert _kinds(pushed).count("EagerTranscriptionFrame") == 1, "no relaunch on a match"
+    assert "UserTurnResponseCancelFrame" not in _kinds(pushed)
+    assert svc.stats["early_hit"] == 1
+
+
+def test_branch_b_withdraws_and_relaunches_when_the_final_differs():
+    async def run():
+        svc, pushed = _early_service([EndOfTurnState.COMPLETE])
+        await svc._on_speech_start(VADUserStartedSpeakingFrame(start_secs=0.2))
+        _interim(svc, "what time is")
+        await svc._on_speech_stop(VADUserStoppedSpeakingFrame(stop_secs=0.0))
+        await svc._on_segment("What time is it in Tokyo?")
+        await asyncio.sleep(0.3)
+        return svc, pushed
+
+    svc, pushed = asyncio.run(run())
+    k = _kinds(pushed)
+    assert k.index("UserTurnResponseCancelFrame") > k.index("EagerTranscriptionFrame")
+    eagers = [f.text for f in pushed if isinstance(f, EagerTranscriptionFrame)]
+    assert eagers == ["what time is", "What time is it in Tokyo?"]
+    committed = [f for f in pushed if isinstance(f, TranscriptionFrame)]
+    assert committed[-1].text == "What time is it in Tokyo?"
+    assert svc.stats["early_miss"] == 1

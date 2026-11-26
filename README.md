@@ -1,4 +1,4 @@
-# Prophecy: speculative voice agent, milestones 1–3
+# Prophecy: speculative voice agent, milestones 1–4
 
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
@@ -13,6 +13,11 @@ The twelve-week plan in
   over a reply, the agent goes silent within about 75 ms. A real interruption then stops the reply,
   and a backchannel, cough or noise lets it resume. Only played text enters the context. A quiet
   "mm-hmm" plays at pauses where the user is keeping the floor.
+- **Milestone 4** ([MILESTONE4.md](MILESTONE4.md)): the speculative reply is now synthesized during the
+  confirmation window and held as audio until the turn is confirmed. Streaming Moonshine gives
+  partial transcripts and a final about 200 ms sooner, and P95 dropped by 225 ms. Multi-branch
+  speculation (`--branches AB`) is built but not proven, so it stays off. VAP shadow mode is in
+  `scripts/vap_shadow.py`.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -148,6 +153,17 @@ The summary adds stop and pause latency, barge-in false positives and false nega
 continuer counts, and **context fidelity**: each assistant message in the context must equal the
 text that was actually played.
 
+## Speculation options (milestone 4)
+
+| Flag / env | Values | Default |
+|---|---|---|
+| `--speculation` / `SVA_SPECULATION` | `audio`: render the reply during the confirmation window and hold it at playback · `llm`: hold it in the LLM (milestone 2) | `audio` |
+| `--stt-streaming` / `SVA_STT_STREAMING` | streaming Moonshine (partials, faster final) or Pipecat's batch service | `on` |
+| `--branches` / `SVA_BRANCHES` | `A`: speculate on the final transcript · `AB`: also launch early on the last partial | `A` |
+
+Every run also writes `events.jsonl`, the raw stage timeline including playback-gate and turn
+decisions.
+
 ## Talk to it live
 
 ```bash
@@ -243,5 +259,5 @@ uv run pytest -q
 
 ## Not yet built (by design)
 
-Multi-branch speculation and a VAP backchannel model in shadow mode are milestone 4. The cloud
-fallback ladder, tutoring, and tone/wellbeing come after that. Persian STT and the Persian conversation pipeline are weeks 10–12.
+Branch C of multi-branch speculation (a local draft racing a cloud LLM) needs a cloud rung. The
+cloud fallback ladder, tutoring, and tone/wellbeing are the next milestones. Persian STT and the Persian conversation pipeline are weeks 10–12.

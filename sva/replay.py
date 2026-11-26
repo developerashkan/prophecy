@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame, StartFrame
+from pipecat.frames.frames import InputAudioRawFrame, OutputAudioRawFrame, StartFrame, TTSAudioRawFrame
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.transports.base_input import BaseInputTransport
 from pipecat.transports.base_output import BaseOutputTransport
@@ -115,14 +115,20 @@ class SimulatedUser:
         # for the stale-audio check: agent audio heard before its turn was
         # confirmed. The context id ties audio to the reply that produced it.
         self.bot_voice: list[tuple[float, float, str | None]] = []
+        self.side_voice: list[tuple[float, float]] = []  # continuer clips
 
     # -- called by the output transport ------------------------------------
-    def on_bot_audio(self, t_play: float, pcm: np.ndarray, sample_rate: int, context_id: str | None = None) -> None:
+    def on_bot_audio(self, t_play: float, pcm: np.ndarray, sample_rate: int, context_id: str | None = None,
+                     reply: bool = True) -> None:
         loud = np.flatnonzero(np.abs(pcm.astype(np.int32)) > AUDIBLE)
         if loud.size == 0:
             return
         t_first = t_play + loud[0] / sample_rate
         t_last = t_play + (loud[-1] + 1) / sample_rate
+        if not reply:
+            # A continuer ("mm-hmm") is not an answer: the user keeps waiting.
+            self.side_voice.append((t_first, t_last))
+            return
         self.bot_last_voice = t_last
         self.bot_voice.append((t_first, t_last, context_id))
         if self.turns:
@@ -302,7 +308,8 @@ class ReplayOutput(BaseOutputTransport):
         if t_play > now:
             await asyncio.sleep(t_play - now)
         self._tape.add(t_play, pcm)
-        self._user.on_bot_audio(t_play, pcm, frame.sample_rate, getattr(frame, "context_id", None))
+        self._user.on_bot_audio(t_play, pcm, frame.sample_rate, getattr(frame, "context_id", None),
+                                reply=isinstance(frame, TTSAudioRawFrame))
         return True
 
 

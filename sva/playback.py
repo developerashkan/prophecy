@@ -26,6 +26,14 @@ then resume from the exact sample or be thrown away.
 
 System frames pass straight through. The turn service holds a direct reference
 to the gate (same event loop), so a pause costs no frame hop.
+
+Milestone 4 adds ``hold()``: a speculative reply rendered during the
+confirmation window waits here, complete with its audio, until the
+``UserStoppedSpeakingFrame`` that confirms the turn releases it (see
+sva.speculation). A held reply is not "active": the user resuming speech is
+the speculation being withdrawn, not a barge-in. An ``InterruptionFrame``
+drops every frame created before it, including ones still in flight to the
+gate, so a cancelled reply cannot slip through behind its own cancel.
 """
 
 from __future__ import annotations
@@ -45,7 +53,10 @@ from pipecat.frames.frames import (
     StartFrame,
     SystemFrame,
     TTSAudioRawFrame,
+    UserStoppedSpeakingFrame,
+    UserTurnResponseCancelFrame,
 )
+from pipecat.utils.utils import obj_id
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 
@@ -78,6 +89,8 @@ class PlaybackGate(FrameProcessor):
         self._queue: deque[Frame] = deque()
         self._side: deque[OutputAudioRawFrame] = deque()  # continuer clip
         self._paused = False
+        self._holding = False
+        self._cutoff = 0  # frames created before this id belong to a voided reply
         self._play_head = 0.0  # perf_counter time the released audio ends
         self._wake = asyncio.Event()
         self._task: asyncio.Task | None = None
@@ -89,7 +102,9 @@ class PlaybackGate(FrameProcessor):
     # -- state the turn service reads ----------------------------------------
     @property
     def reply_active(self) -> bool:
-        """A reply is playing or waiting to play (continuers do not count)."""
+        """A reply is playing or about to play (held speculations and continuers do not count)."""
+        if self._holding:
+            return self._play_head > time.perf_counter() and not self._side_playing
         return any(isinstance(f, OutputAudioRawFrame) for f in self._queue) or (
             not self._side_playing and self._play_head > time.perf_counter()
         )
@@ -97,6 +112,23 @@ class PlaybackGate(FrameProcessor):
     @property
     def paused(self) -> bool:
         return self._paused
+
+    @property
+    def holding(self) -> bool:
+        return self._holding
+
+    def hold(self) -> None:
+        """Keep the next reply until the turn is confirmed (a speculation)."""
+        if not self._holding:
+            self._holding = True
+            self.actions.append((time.perf_counter(), "hold"))
+
+    def release(self) -> None:
+        if self._holding:
+            self._holding = False
+            self._play_head = max(self._play_head, time.perf_counter())
+            self.actions.append((time.perf_counter(), "release"))
+            self._wake.set()
 
     @property
     def _side_playing(self) -> bool:
@@ -161,11 +193,20 @@ class PlaybackGate(FrameProcessor):
             if self._task is None:
                 self._task = self.create_task(self._release_loop())
             return
-        if isinstance(frame, InterruptionFrame):
+        if isinstance(frame, (InterruptionFrame, UserTurnResponseCancelFrame)):
+            self._cutoff = obj_id()
             self._drop_reply()
             self._side.clear()
             self._paused = False
+            if self._holding:
+                self._holding = False
+                self.actions.append((time.perf_counter(), "drop_held"))
             await self.push_frame(frame, direction)
+            return
+        if isinstance(frame, UserStoppedSpeakingFrame):
+            # The turn is confirmed: a held speculation may play now.
+            await self.push_frame(frame, direction)
+            self.release()
             return
         if isinstance(frame, CancelFrame):
             self._queue.clear()
@@ -176,6 +217,8 @@ class PlaybackGate(FrameProcessor):
         if isinstance(frame, SystemFrame):
             await self.push_frame(frame, direction)
             return
+        if frame.id < self._cutoff and not isinstance(frame, (EndFrame, CancelFrame)):
+            return  # part of a reply voided by an interruption or withdrawal
         if isinstance(frame, OutputAudioRawFrame):
             self._queue.extend(_split(frame, self._chunk_ms))
         else:
@@ -213,6 +256,14 @@ class PlaybackGate(FrameProcessor):
                     return
 
     def _peek(self) -> tuple[Frame | None, bool]:
+        if self._holding:
+            # Nothing of a held reply leaves, not even its text: the context
+            # must not see a reply whose turn may still be withdrawn.
+            if self._queue and isinstance(self._queue[0], (EndFrame, CancelFrame)):
+                return self._queue[0], False
+            if self._side and not self.reply_active:
+                return self._side[0], True
+            return None, False
         if self._queue and not self._paused:
             return self._queue[0], False
         if self._queue and self._paused and not isinstance(self._queue[0], OutputAudioRawFrame):
