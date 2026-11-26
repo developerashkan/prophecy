@@ -87,12 +87,16 @@ class SimulatedUser:
         reply_timeout: float = 12.0,
         tail: float = 1.5,
         reply_complete=None,
+        ready=None,
     ):
         self.utterances = utterances
         # Optional callable: has the agent finished generating its reply? Without
         # it, a long pause between two sentences of a slow reply looks like the
         # end of the reply and the simulated user talks over the rest.
         self.reply_complete = reply_complete
+        # Optional callable: are the agent's models loaded? The first utterance
+        # waits for it (Persian workers take 10-30 s to load).
+        self.ready = ready
         self.sr = sample_rate
         self.lead_in = lead_in
         self.response_gap = response_gap
@@ -198,6 +202,9 @@ class SimulatedUser:
                     self.done.set()
                 return
         elif now < (self._wait_until or now):
+            return
+        elif self.ready is not None and not self.ready():
+            self._wait_until = now + self.lead_in  # keep the lead-in after the models are up
             return
 
         self._start(self.utterances[self._idx], now)

@@ -6,7 +6,10 @@ provider's key is present, so the agent always runs, and a run's profile is
 recorded next to its measurements so local and cloud numbers are never mixed.
 
 Environment variables:
-    SVA_STT        deepgram | moonshine | whisper (default: deepgram if DEEPGRAM_API_KEY else moonshine)
+    SVA_LANGUAGE   en | fa   fa switches STT to Nemotron Farsi, TTS to Cilla Lite, the Persian prompt,
+                             acoustic-first turn-taking and Persian continuers (milestone 8)
+    SVA_MODELS_DIR           where models live (default: ./models)
+    SVA_STT        deepgram | moonshine | whisper | nemotron_fa (default: deepgram if DEEPGRAM_API_KEY else moonshine)
     SVA_MOONSHINE_MODEL  tiny|base|small|medium-streaming (default: small-streaming)
     SVA_LLM        anthropic | openai | local | ladder   (default: anthropic if ANTHROPIC_API_KEY, else local)
                    ladder: SVA_PRIMARY_LLM_URL / _MODEL / _KEY primary, on-device fallback after
@@ -41,7 +44,10 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ROOT / "models"
+import os as _os
+
+# Models can live outside the checkout (a shared cache, or a second clone).
+MODELS = Path(_os.environ.get("SVA_MODELS_DIR", ROOT / "models"))
 
 SYSTEM_PROMPT = (
     "You are a friendly voice assistant in a spoken conversation. "
@@ -106,6 +112,8 @@ class Profile:
     tutor: bool = True
     # Milestone 7 side lanes. Tone and wellbeing are opt-in; safety scripts
     # (fixed replies to self-harm or red-flag symptoms in the user's words) are on.
+    # Milestone 8: "fa" is the Persian conversation pipeline.
+    language: str = "en"
     tone: bool = False
     wellbeing: bool = False
     safety_scripts: bool = True
@@ -121,7 +129,8 @@ class Profile:
         """Which rung of the fallback ladder this profile is (report, 'The stack')."""
         if self.llm == "ladder":
             return "ladder"  # primary LLM with on-device fallback, chosen per turn
-        local = {"stt": self.stt in ("whisper", "moonshine"), "llm": self.llm == "local", "tts": self.tts in ("kokoro", "piper")}
+        local = {"stt": self.stt in ("whisper", "moonshine", "nemotron_fa"), "llm": self.llm == "local",
+                 "tts": self.tts in ("kokoro", "piper", "cilla")}
         if all(local.values()):
             return "rung3-on-device"
         if local["stt"] and local["tts"]:
@@ -168,7 +177,26 @@ def load_profile(**overrides) -> Profile:
         barge_secs=float(_env("SVA_BARGE_SECS", str(Profile.barge_secs))),
         continuers=_env("SVA_CONTINUERS", "1") not in ("0", "false", "no"),
     )
+    p.language = _env("SVA_LANGUAGE", Profile.language)
     for k, v in overrides.items():
         if v is not None:
             setattr(p, k, v)
+    if p.language == "fa":
+        _persian_defaults(p, set(k for k, v in overrides.items() if v is not None))
     return p
+
+
+def _persian_defaults(p: Profile, explicit: set[str]) -> None:
+    """The Persian rung: settings the user did not choose explicitly follow the language."""
+    from sva.persian.turns import PERSIAN_CONFIRM_SECS, PERSIAN_SYSTEM_PROMPT
+
+    if "stt" not in explicit and not _env("SVA_STT"):
+        p.stt = "nemotron_fa"
+    if "tts" not in explicit and not _env("SVA_TTS"):
+        p.tts = "cilla"
+    if "confirm_secs" not in explicit and not _env("SVA_CONFIRM_SECS"):
+        p.confirm_secs = PERSIAN_CONFIRM_SECS  # slower target: no Persian end-of-turn model
+    if "system_prompt" not in explicit:
+        p.system_prompt = PERSIAN_SYSTEM_PROMPT
+    if "branches" not in explicit:
+        p.branches = "A"  # branch B needs partial transcripts; the Persian STT is segmented

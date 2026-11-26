@@ -1,0 +1,9 @@
+# Side venv envs/fa_asr: Nemotron Farsi STT and the tone model. CPU torch from the PyTorch index.
+transformers==5.23.0
+torch==2.15.0
+soundfile==0.14.0
+librosa==1.0.1
+sentencepiece==0.2.3
+huggingface-hub==2.4.0
+psutil
+msvc-runtime==14.51.36231; sys_platform == "win32"

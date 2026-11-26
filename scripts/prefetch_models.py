@@ -17,9 +17,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODELS = ROOT / "models"
 sys.path.insert(0, str(ROOT))
 import sva  # noqa: E402,F401  (C++ runtime DLL fix for onnxruntime on this box)
+from sva.config import MODELS  # noqa: E402  (honours SVA_MODELS_DIR)
 
 KOKORO = {
     "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
@@ -49,7 +49,11 @@ PERSIAN = [
     ("mehdi-hf/cilla-lite", MODELS / "tts" / "cilla-lite", None),
     ("mehdi-hf/cilla-mini", MODELS / "tts" / "cilla-mini", ["phonon/*"]),
     ("mehdi-hf/nemotron-asr-streaming-farsi", MODELS / "stt" / "nemotron-asr-streaming-farsi", ["*.nemo", "assets/*"]),
+    # Tone lane (milestone 7): CC BY-NC-SA 4.0.
+    ("audeering/wav2vec2-large-robust-12-ft-emotion-msp-dim", MODELS / "tone" / "audeering-msp-dim",
+     ["pytorch_model.bin"]),
 ]
+GATED = {"mehdi-hf/cilla-lite", "mehdi-hf/cilla-mini"}
 
 
 def _fetch(url: str, dest: Path) -> None:
@@ -113,18 +117,39 @@ def main() -> int:
     # Persian defaults (chosen 2026-11-18, see README "Persian models").
     # Cilla is gated: request access on its Hugging Face page and run
     # `hf auth login` first. Nemotron Farsi is public (2.5 GB).
+    gated_missing = []
     for repo, dest, skip in PERSIAN:
         try:
             snapshot_download(repo, local_dir=dest, ignore_patterns=skip)
             print(f"ok   {repo}")
         except Exception as e:
-            failures.append(f"{repo}: {e} (gated? request access on its page, then `hf auth login`)")
+            if repo in GATED:
+                gated_missing.append(repo)
+            else:
+                failures.append(f"{repo}: {e}")
+
+    # Moonshine downloads its model on first use; do it now.
+    try:
+        from pipecat.services.moonshine.stt import MoonshineSTTService
+        from pipecat.transcriptions.language import Language
+
+        MoonshineSTTService(settings=MoonshineSTTService.Settings(model="small-streaming", language=Language.EN))
+        print("ok   moonshine small-streaming")
+    except Exception as e:
+        failures.append(f"moonshine: {e}")
 
     if failures:
         print("\nFAILED:")
         for f in failures:
             print(f"  {f}")
         return 1
+    if gated_missing:
+        print("\nPersian voice not downloaded (gated on Hugging Face, CC BY-NC 4.0, personal use):")
+        for r in gated_missing:
+            print(f"  https://huggingface.co/{r}  -> request access while logged in")
+        print("  then run:  .venv\\Scripts\\hf.exe auth login   and run install.ps1 again.")
+        print("English works without it.")
+        return 2
     print("\nall models present")
     return 0
 

@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = ROOT / "models" / "tone" / "audeering-msp-dim"
+MODEL = Path(os.environ.get("SVA_MODELS_DIR", ROOT / "models")) / "tone" / "audeering-msp-dim"
 
 
 def _dll_fix() -> None:

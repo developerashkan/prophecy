@@ -73,3 +73,43 @@ class ContinuerBank:
                 pcm = resample_poly(pcm.astype(np.float32), out_rate // g, sr // g)
             clips.append(np.clip(np.asarray(pcm, dtype=np.float32) * GAIN, -32768, 32767).astype(np.int16))
         return cls(clips, out_rate)
+
+    @classmethod
+    def load_cilla(cls, texts: list[str], out_rate: int = 24000, model: str = "cilla-lite",
+                   voice: str = "prompts/voice1.wav") -> "ContinuerBank":
+        """Persian continuers in the Cilla voice, rendered once by the TTS worker and cached."""
+        import base64
+        import json
+        import subprocess
+
+        from sva.config import ROOT
+
+        cache = MODELS / "continuers" / f"{model}-{Path(voice).stem}"
+        cache.mkdir(parents=True, exist_ok=True)
+        paths = [cache / f"{i:02d}.wav" for i in range(len(texts))]
+        missing = [i for i, p in enumerate(paths) if not p.exists()]
+        if missing:
+            py = ROOT / "envs" / "cilla" / ".venv" / "Scripts" / "python.exe"
+            proc = subprocess.Popen([str(py), str(ROOT / "sva" / "persian" / "tts_worker.py")], stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
+                                    env={**__import__("os").environ, "SVA_CILLA_MODEL": model, "SVA_CILLA_VOICE": voice})
+            proc.stdout.readline()
+            for i in missing:
+                proc.stdin.write(json.dumps({"id": i + 1, "text": texts[i]}, ensure_ascii=False) + "\n")
+                proc.stdin.flush()
+                parts = []
+                while True:
+                    m = json.loads(proc.stdout.readline())
+                    if "pcm" in m:
+                        parts.append(np.frombuffer(base64.b64decode(m["pcm"]), dtype=np.int16))
+                    if m.get("done"):
+                        break
+                pcm = _trim(np.concatenate(parts)) if parts else np.zeros(240, np.int16)
+                sf.write(paths[i], pcm, 24000, subtype="PCM_16")
+            proc.stdin.close()
+            proc.wait(timeout=30)
+        clips = []
+        for p in paths:
+            pcm, sr = sf.read(p, dtype="int16")
+            clips.append(np.clip(pcm.astype(np.float32) * GAIN, -32768, 32767).astype(np.int16))
+        return cls(clips, out_rate)

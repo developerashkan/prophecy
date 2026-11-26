@@ -66,6 +66,7 @@ async def run_once(args) -> Path:
         stt_streaming=None if args.stt_streaming is None else args.stt_streaming == "on",
         branches=args.branches,
         llm_deadline_secs=args.llm_deadline,
+        language=args.language,
         tone=None if args.tone is None else args.tone == "on",
         wellbeing=None if args.wellbeing is None else args.wellbeing == "on",
     )
@@ -74,12 +75,14 @@ async def run_once(args) -> Path:
         raise SystemExit("no utterances matched")
 
     observer = StageObserver()
+    task = None
     user = SimulatedUser(
         utterances,
         IN_RATE,
         response_gap=args.response_gap,
         reply_timeout=args.reply_timeout,
         reply_complete=observer.reply_complete,
+        ready=lambda: task.sva_ready() if task is not None else False,
     )
     transport = ReplayTransport(user, IN_RATE, OUT_RATE)
     import os
@@ -143,6 +146,17 @@ async def run_once(args) -> Path:
             c = m.get("content")
             messages.append(c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or []))
     summary["context_fidelity"] = context_fidelity(observer.events, messages)
+    if profile.language == "fa":
+        # Recognition on this run: committed transcript against the script (CER,
+        # letters only), the primary Persian metric per the report.
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("bench_fa_asr", ROOT / "scripts" / "bench_fa_asr.py")
+        bench = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bench)
+        cers = [bench.cer(r.text, r.transcript) for r in rows if r.transcript]
+        summary["recognition"] = {"turns": len(cers), "cer_mean": round(float(np.mean(cers)), 4) if cers else None,
+                                  "per_turn": [round(c, 3) for c in cers]}
     if any(t.overlap for t in user.turns):
         summary["overlap"] = overlap_metrics(user.turns, observer.events, user.bot_voice,
                                              turn_service.decisions if turn_service else [], cont_spans)
@@ -343,6 +357,7 @@ def main(argv=None):
     ap.add_argument("--barge-secs", type=float)
     ap.add_argument("--stt-streaming", choices=["on", "off"])
     ap.add_argument("--branches", choices=["A", "AB"])
+    ap.add_argument("--language", choices=["en", "fa"], help="fa: the Persian pipeline (milestone 8)")
     ap.add_argument("--tone", choices=["on", "off"], help="tone hint lane from the start (milestone 7)")
     ap.add_argument("--wellbeing", choices=["on", "off"],
                     help="wellbeing shadow channel; replays use a throwaway encrypted store in the run folder")

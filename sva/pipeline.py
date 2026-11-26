@@ -48,6 +48,8 @@ from sva.speculation import SpeculationRelay, install_audio_speculation
 from sva.services import build_llm, build_stt, build_tts
 from sva.text import install_first_clause
 from sva.affect.lane import AffectTap
+from sva.persian.turns import PERSIAN_HOLD_SECS, AcousticTurnAnalyzer
+from sva.persian.turns import continues as persian_continues
 from sva.affect.tone import ToneTracker, ToneWorker
 from sva.affect.wellbeing import WellbeingWorker
 from sva.tutor.lane import PolicyInjector, TutorState, TutorTap
@@ -72,6 +74,8 @@ def build_task(
     persist_tutor: bool = False,
     wellbeing_data_dir=None,
 ) -> tuple[PipelineTask, LLMContext]:
+    if profile.language == "fa" and profile.turn_mode == "smart_turn":
+        raise ValueError("smart_turn mode has no Persian model; use eager or sequential with language=fa")
     if profile.turn_mode not in TURN_MODES:
         raise ValueError(f"turn_mode must be one of {TURN_MODES}, got {profile.turn_mode!r}")
 
@@ -90,9 +94,20 @@ def build_task(
     else:
         audio_spec = profile.turn_mode == "eager" and profile.speculation == "audio"
         playback = PlaybackGate() if (profile.overlap or profile.continuers or audio_spec) else None
-        continuers = ContinuerBank.load(profile.piper_voice, OUT_RATE) if profile.continuers else None
+        persian = profile.language == "fa"
+        if not profile.continuers:
+            continuers = None
+        elif persian:
+            from sva.persian.turns import FA_CONTINUERS
+
+            continuers = ContinuerBank.load_cilla(FA_CONTINUERS, OUT_RATE)
+        else:
+            continuers = ContinuerBank.load(profile.piper_voice, OUT_RATE)
         turn_service = LocalTurnService(
-            turn_analyzer=LocalSmartTurnAnalyzerV3(),
+            # No Persian end-of-turn model exists: acoustic-first, plus a lexical hold.
+            turn_analyzer=AcousticTurnAnalyzer() if persian else LocalSmartTurnAnalyzerV3(),
+            continues=persian_continues if persian else None,
+            hold_secs=PERSIAN_HOLD_SECS,
             eager=profile.turn_mode == "eager",
             confirm_secs=profile.confirm_secs,
             playback=playback,
@@ -170,4 +185,7 @@ def build_task(
     task.sva_relay = relay
     task.sva_tutor = tutor_state
     task.sva_affect = affect
+    from sva.persian.services import workers_ready
+
+    task.sva_ready = lambda: workers_ready(stt, tts)
     return task, context

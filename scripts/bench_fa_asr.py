@@ -31,7 +31,7 @@ import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "models" / "stt" / "nemotron-asr-streaming-farsi"
+MODEL = Path(os.environ.get("SVA_MODELS_DIR", ROOT / "models")) / "stt" / "nemotron-asr-streaming-farsi"
 OUT = ROOT / "listening" / "persian"
 
 

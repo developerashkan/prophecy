@@ -164,7 +164,8 @@ class ToneWorker:
         self._proc: asyncio.subprocess.Process | None = None
         self._next = 0
         self._lock = asyncio.Lock()
-        self.available = WORKER_PY.exists() and (ROOT / "models" / "tone" / "audeering-msp-dim" / "model.safetensors").exists()
+        models = Path(os.environ.get("SVA_MODELS_DIR", ROOT / "models"))
+        self.available = WORKER_PY.exists() and (models / "tone" / "audeering-msp-dim" / "model.safetensors").exists()
 
     async def start(self):
         if not self.available or self._proc is not None:

@@ -24,7 +24,8 @@ def _is_agent(p: psutil.Process, own: int) -> bool:
             return True
         cmd = " ".join(p.cmdline())
         # The agent: the harness, the local LLM, and the side-lane workers.
-        return any(k in cmd for k in ("local_llm.py", "sva.harness", "tone_worker.py", "wellbeing_worker.py"))
+        return any(k in cmd for k in ("local_llm.py", "sva.harness", "tone_worker.py", "wellbeing_worker.py",
+                                         "stt_worker.py", "tts_worker.py"))
     except (psutil.Error, OSError):
         return False
 

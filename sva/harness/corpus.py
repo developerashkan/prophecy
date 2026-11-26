@@ -225,6 +225,48 @@ TUTOR_TURNS = [
 ]
 
 
+FA_CORPUS = ROOT / "corpus" / "fa"
+# Persian user turns, spoken by Piper's Persian voices (never the agent's Cilla
+# voice). The "hold" item pauses 1 s after «و», where a listener waits.
+FA_TURNS = [
+    ("greet", "سلام، امروز حالت چطوره؟", None),
+    ("dinner", "یه پیشنهاد خوب برای شام امشب داری؟", None),
+    ("weather", "فردا هوای تهران چطوره؟", None),
+    ("hold", ("دیروز رفتم بازار و", "یه کم میوه خریدم."), "hold"),
+    ("sleep", "چطوری می‌تونم شب‌ها بهتر بخوابم؟", None),
+    ("book", "یه کتاب خوب برای آخر هفته معرفی کن.", None),
+]
+FA_VOICES = ["fa_IR-amir-medium", "fa_IR-gyro-medium", "fa_IR-ganji-medium"]
+
+
+def build_fa(out: Path = FA_CORPUS) -> Path:
+    from piper import PiperVoice
+
+    voices = {v: PiperVoice.load(str(MODELS / "piper" / f"{v}.onnx")) for v in FA_VOICES}
+
+    def say(text: str, voice) -> np.ndarray:
+        pcm = np.concatenate([c.audio_int16_array for c in voice.synthesize(text)]).astype(np.float32) / 32768.0
+        return _trim(_to16k(pcm, voice.config.sample_rate), RATE)
+
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = []
+    for i, (tid, text, kind) in enumerate(FA_TURNS):
+        voice = voices[FA_VOICES[i % len(FA_VOICES)]]
+        if isinstance(text, tuple):
+            x = np.concatenate([say(text[0], voice), np.zeros(int(1.0 * RATE), np.float32), say(text[1], voice)])
+            text = " ".join(text)
+        else:
+            x = say(text, voice)
+        speech_end = len(x) / RATE
+        x = np.concatenate([x, np.zeros(int(0.3 * RATE), np.float32)])
+        x = np.clip(x / max(1.0, float(np.max(np.abs(x)))) * 0.9, -1, 1)
+        sf.write(out / f"{i}_{tid}.wav", x, RATE, subtype="PCM_16")
+        manifest.append({"id": f"{i}_{tid}", "file": f"{i}_{tid}.wav", "text": text,
+                         "tags": ["fa", kind or "clean"], "speech_end_s": round(speech_end, 3)})
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
 def build_tutor(out: Path = TUTOR_CORPUS) -> Path:
     from kokoro_onnx import Kokoro
 
@@ -264,4 +306,4 @@ if __name__ == "__main__":
     import sys
 
     arg = sys.argv[1:]
-    print(build_overlap() if arg == ["overlap"] else build_tutor() if arg == ["tutor"] else build())
+    print(build_overlap() if arg == ["overlap"] else build_tutor() if arg == ["tutor"] else build_fa() if arg == ["fa"] else build())

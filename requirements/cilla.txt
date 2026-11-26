@@ -1,0 +1,9 @@
+# Side venv envs/cilla: Cilla (Pocket TTS) Persian voice. CPU torch from the PyTorch index.
+pocket-tts==4.0.1
+torch==2.15.0
+typer==0.29.2
+soundfile==0.14.0
+scipy==1.18.1
+sentencepiece==0.2.3
+huggingface-hub==2.4.0
+msvc-runtime==14.51.36231; sys_platform == "win32"

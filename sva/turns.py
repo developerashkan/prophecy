@@ -147,6 +147,8 @@ class LocalTurnService(FrameProcessor):
         playback=None,
         hold_audio: bool = False,
         early: bool = False,
+        continues=None,
+        hold_secs: float = 2.4,
         overlap: bool = True,
         barge_secs: float = 1.0,
         vad_start_secs: float = 0.2,
@@ -183,6 +185,11 @@ class LocalTurnService(FrameProcessor):
         # confirmation window and the playback gate holds it until confirmed.
         self._hold_audio = hold_audio and playback is not None
         self._early = early and eager
+        # Language-specific semantic hold (Persian): a callable that says the
+        # transcript ends mid-sentence, so the turn waits ``hold_secs``.
+        self._continues = continues
+        self._hold_secs = hold_secs
+        self._speech_end = 0.0
         self._partial = ""  # latest interim transcript of the current segment
         self._eager_text = ""  # what the speculation in flight answers
         self._barge_secs = barge_secs
@@ -212,7 +219,7 @@ class LocalTurnService(FrameProcessor):
         # (perf_counter time, decision) for the harness: "pause", "barge",
         # "stop_phrase", "resume", "continuer".
         self.decisions: list[tuple[float, str]] = []
-        self.stats.update({"early": 0, "early_hit": 0, "early_miss": 0})
+        self.stats.update({"early": 0, "early_hit": 0, "early_miss": 0, "lexical_holds": 0})
         self.stats.update({"overlaps": 0, "barge_ins": 0, "stop_phrases": 0, "resumed_playback": 0,
                            "continuers": 0, "dropped_overlap_transcripts": 0})
 
@@ -422,6 +429,7 @@ class LocalTurnService(FrameProcessor):
             await self._on_overlap_stop()
             return
         self._turn_speech_secs += max(0.0, speech_end - self._speech_started_at)
+        self._speech_end = speech_end
         self._awaiting_transcript = True
         state, _ = await self._analyzer.analyze_end_of_turn()
         self._complete = state == EndOfTurnState.COMPLETE
@@ -436,6 +444,16 @@ class LocalTurnService(FrameProcessor):
             self._segments.append(text)
         self._awaiting_transcript = False
         self._partial = ""
+        if self._continues is not None and self._complete and not self._speaking and self._continues(self.text):
+            # The words leave the sentence open: the speaker is holding the floor.
+            self.stats["lexical_holds"] += 1
+            self._complete = False
+            await self._cancel_timer()
+            self._timer = self.create_task(self._confirm_after(self._speech_end + self._hold_secs, self._speech_end))
+            if self._eager_pending:
+                self._eager_pending = False
+                self._eager_text = ""
+                await self.push_frame(UserTurnResponseCancelFrame())
         if self._eager_pending and self._eager_text and _norm(self._eager_text) != _norm(self.text):
             # Branch B guessed from a partial that the final contradicts.
             self.stats["early_miss"] += 1

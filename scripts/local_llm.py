@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import sva  # noqa: E402,F401  (DLL fix)
 
-MODEL = ROOT / "models" / "llm" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
+MODEL = Path(os.environ.get("SVA_MODELS_DIR", ROOT / "models")) / "llm" / "qwen2.5-1.5b-instruct-q4_k_m.gguf"
 
 
 def main() -> None:

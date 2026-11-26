@@ -26,6 +26,10 @@ def build_stt(p: Profile):
         return MoonshineSTTService(
             settings=MoonshineSTTService.Settings(model=p.moonshine_model, language=Language.EN),
         )
+    if p.stt == "nemotron_fa":
+        from sva.persian.services import FarsiSTTService
+
+        return FarsiSTTService()
     if p.stt == "whisper":
         from pipecat.services.whisper.stt import WhisperSTTService
         from pipecat.transcriptions.language import Language
@@ -117,6 +121,10 @@ def build_tts(p: Profile):
             voices_path=str(MODELS / "kokoro" / "voices-v1.0.bin"),
             settings=KokoroTTSService.Settings(voice=p.kokoro_voice),
         )
+    if p.tts == "cilla":
+        from sva.persian.services import CillaTTSService
+
+        return CillaTTSService()
     if p.tts == "piper":
         from pipecat.services.piper.tts import PiperTTSService
 
