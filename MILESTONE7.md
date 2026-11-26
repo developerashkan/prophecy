@@ -80,7 +80,7 @@ consent flow and wording are reviewed.
   arriving during start-up, racing for the worker's "ready" line and shifting every later result
   by one.
 
-**86 unit tests**, all passing (17 new). They cover:
+**85 unit tests**, all passing (16 new). They cover:
 
 - safety triggers, false-trigger phrases, and that the scripts never name a condition
 - the crisis turn never reaching the LLM
