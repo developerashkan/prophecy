@@ -1,5 +1,7 @@
 # Prophecy: speculative voice agent, milestones 1–8
 
+[راهنمای فارسی (Persian README)](README.fa.md)
+
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
 
