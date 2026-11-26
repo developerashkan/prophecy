@@ -58,7 +58,8 @@ GATED = {"mehdi-hf/cilla-lite", "mehdi-hf/cilla-mini"}
 
 def _fetch(url: str, dest: Path) -> None:
     if dest.exists() and dest.stat().st_size > 0:
-        print(f"ok   {dest.relative_to(ROOT)}")
+        # Models may live outside the checkout (SVA_MODELS_DIR).
+        print(f"ok   {dest.relative_to(ROOT) if dest.is_relative_to(ROOT) else dest}")
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
     print(f"get  {url}")

@@ -1,4 +1,4 @@
-# Prophecy: speculative voice agent, milestones 1–7
+# Prophecy: speculative voice agent, milestones 1–8
 
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
@@ -45,15 +45,48 @@ The twelve-week plan in
 | First clause | `sva/text.py` | Sends the first clause (≥ 4 words, up to `,` `;` `:` `—` `،`) to TTS without waiting for the full stop |
 | Paired replay | `sva/harness/paired.py` | Same corpus through four arms; paired per-utterance deltas |
 
-## Setup (Windows, CPU only)
+## Install (one command, Windows, CPU only)
 
 ```bash
-uv sync
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+It does everything:
+
+1. Installs uv if it's missing; uv then fetches Python 3.12 by itself.
+2. Creates the main venv.
+3. Creates the two PyTorch side venvs (`envs/fa_asr`, `envs/cilla`) from the pinned files in
+   `requirements/`.
+4. Downloads every model (about 10 GB of disk, with the venvs).
+5. Builds the replay corpora.
+6. Runs the tests.
+
+It is safe to run again: each step skips what is already there.
+
+- `-NoPersian` installs English only.
+- `-SkipCorpus` and `-SkipTests` skip those steps.
+- `SVA_MODELS_DIR` points at a shared models folder.
+
+The Persian voice (Cilla) is gated on Hugging Face. Request access to `mehdi-hf/cilla-lite` and
+`mehdi-hf/cilla-mini`, run `.venv\Scripts\hf.exe auth login` once, and run `install.ps1` again.
+Everything else installs without an account.
+
+Then:
+
+```bash
+powershell -File run.ps1
 ```
 
 ```bash
-uv run python scripts/prefetch_models.py
+powershell -File run.ps1 -Persian
 ```
+
+```bash
+powershell -File run.ps1 -Replay
+```
+
+`run.ps1` starts the local LLM server, then the live WebRTC bot at http://localhost:7860/client.
+With `-Replay` it runs the latency benchmark instead, which needs no microphone.
 
 `sva/__init__.py` adds the venv's Microsoft C++ runtime DLLs to the search path; this
 machine has no VC++ redistributable, so onnxruntime would not load otherwise. Import
@@ -226,6 +259,26 @@ The consent wording and the safety scripts, both drafts for review, are in
 `models/tone/audeering-msp-dim` (CC BY-NC-SA 4.0) and runs in `envs/fa_asr`. The wellbeing worker
 runs with the voice-biomarker project's own venv.
 
+## Persian (milestone 8)
+
+`SVA_LANGUAGE=fa` (or `run.ps1 -Persian`) switches the stack:
+
+| Stage | Persian |
+|---|---|
+| STT | Nemotron 3.5 streaming, Persian fine-tune, in `envs/fa_asr` (segments decoded whole, about 0.3× real time) |
+| TTS | Cilla Lite, woman's voice, streaming in `envs/cilla` (first audio about 0.2 s). `SVA_CILLA_MODEL=cilla-mini` is faster on weak CPUs |
+| Turn-taking | Acoustic-first, since there is no Persian end-of-turn model. 1.6 s confirmation, plus a lexical hold: an open ending such as «و» or «که» waits 2.4 s |
+| Prompt and continuers | Colloquial Persian prompt; «اوهوم», «آها», «بله», «خب» in the Cilla voice (pending native review) |
+| Safety, tutoring | Persian patterns for both |
+
+Replay check:
+
+```bash
+uv run python -m sva.harness.run --corpus corpus/fa --language fa --label fa
+```
+
+It reports CER per turn.
+
 ## Talk to it live
 
 ```bash
@@ -322,4 +375,5 @@ uv run pytest -q
 ## Not yet built (by design)
 
 Ladder switching for STT and TTS (cloud Deepgram/Cartesia to local) needs cloud keys to test.
-The Persian pipeline (milestone 8) is next. Persian STT and the Persian conversation pipeline are weeks 10–12.
+All eight milestones are built. What is still open needs things this machine lacks: cloud keys,
+a microphone, native Persian listeners, an Azure key, and a clinician review. Persian STT and the Persian conversation pipeline are weeks 10–12.
