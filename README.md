@@ -1,4 +1,4 @@
-# Prophecy: speculative voice agent, milestones 1–4
+# Prophecy: speculative voice agent, milestones 1–5
 
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
@@ -18,6 +18,9 @@ The twelve-week plan in
   partial transcripts and a final about 200 ms sooner, and P95 dropped by 225 ms. Multi-branch
   speculation (`--branches AB`) is built but not proven, so it stays off. VAP shadow mode is in
   `scripts/vap_shadow.py`.
+- **Milestone 5** ([MILESTONE5.md](MILESTONE5.md)): latency-triggered fallback ladder. If the cloud LLM
+  hasn't produced a first token within 0.8 s, the on-device model races it. After repeated misses, or
+  a connection error, a circuit breaker switches to on-device only and says so once.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -164,6 +167,28 @@ text that was actually played.
 Every run also writes `events.jsonl`, the raw stage timeline including playback-gate and turn
 decisions.
 
+## Fallback ladder (milestone 5)
+
+`--llm ladder` (or `SVA_LLM=ladder`) sends each request to an OpenAI-compatible primary,
+`SVA_PRIMARY_LLM_URL` (default `http://127.0.0.1:8090/v1`), with `SVA_PRIMARY_LLM_MODEL` and
+`SVA_PRIMARY_LLM_KEY`. If no first token arrives within `SVA_LLM_DEADLINE_SECS` (0.8), the
+on-device model starts too, and the first token wins.
+
+The circuit breaker opens after two consecutive misses, or at once on a connection error. While
+open it uses the on-device model only, with no waiting, for 30 s. It then tries the primary again
+(half-open). Going offline is announced once, spoken.
+
+With no cloud keys here, `scripts/shaped_proxy.py` stands in for the cloud. It adds RTT, random
+stalls or an outage. With `--fake` it streams a canned reply at cloud speed, so the stand-in
+cloud doesn't compete with the on-device model for this machine's CPU:
+
+```bash
+uv run python scripts/shaped_proxy.py --fake --rtt 0.12 --stall-p 0.3 --stall-secs 4
+```
+
+`scripts/m5_smoke.ps1` runs the milestone 5 check: the same 5 utterances with and without the
+ladder on a lossy link, then offline.
+
 ## Talk to it live
 
 ```bash
@@ -259,5 +284,5 @@ uv run pytest -q
 
 ## Not yet built (by design)
 
-Branch C of multi-branch speculation (a local draft racing a cloud LLM) needs a cloud rung. The
-cloud fallback ladder, tutoring, and tone/wellbeing are the next milestones. Persian STT and the Persian conversation pipeline are weeks 10–12.
+Ladder switching for STT and TTS (cloud Deepgram/Cartesia to local) needs cloud keys to test.
+Tutoring, tone/wellbeing and the Persian pipeline are milestones 6–8. Persian STT and the Persian conversation pipeline are weeks 10–12.

@@ -65,6 +65,7 @@ async def run_once(args) -> Path:
         speculation=args.speculation,
         stt_streaming=None if args.stt_streaming is None else args.stt_streaming == "on",
         branches=args.branches,
+        llm_deadline_secs=args.llm_deadline,
     )
     utterances = load(Path(args.corpus), tags=args.tags, limit=args.limit)
     if not utterances:
@@ -109,6 +110,20 @@ async def run_once(args) -> Path:
     turn_service = getattr(task, "sva_turn_service", None)
     if turn_service:
         summary["turn_service_stats"] = dict(turn_service.stats)
+    ladder = getattr(getattr(task, "sva_llm", None), "stats", None)
+    if ladder is not None and hasattr(ladder, "requests"):
+        reqs = ladder.requests
+        firsts = [r["first_token_s"] * 1000 for r in reqs]
+        summary["ladder"] = {
+            "requests": len(reqs),
+            "won_by_primary": sum(r["winner"] == "primary" for r in reqs),
+            "won_by_local": sum(r["winner"] == "local" for r in reqs),
+            "local_raced": sum("local_started_s" in r for r in reqs),
+            "breaker_opened": ladder.breaker_opened,
+            "offline_notices": ladder.notices,
+            "first_token_ms": {"p50": percentile(firsts, 50), "p95": percentile(firsts, 95), "max": max(firsts) if firsts else None},
+            "rows": reqs,
+        }
     relay = getattr(task, "sva_relay", None)
     if relay:
         summary["relay"] = {"cancels": relay.cancels, "dropped_frames": relay.dropped}
@@ -240,6 +255,13 @@ def render_md(meta: dict, s: dict, rows) -> str:
 
 def _overlap_md(s: dict) -> list[str]:
     out = []
+    lad = s.get("ladder")
+    if lad:
+        ft = lad["first_token_ms"]
+        out += ["", f"Fallback ladder: {lad['requests']} inferences, primary won {lad['won_by_primary']}, on-device won "
+                    f"{lad['won_by_local']} (raced {lad['local_raced']}), breaker opened {lad['breaker_opened']}x, "
+                    f"offline notices {lad['offline_notices']}. First token P50 {_fmt(ft['p50'])} / P95 {_fmt(ft['p95'])} / "
+                    f"max {_fmt(ft['max'])} ms."]
     c = s.get("continuers") or {}
     f = s.get("context_fidelity") or {}
     if f.get("fidelity") is not None:
@@ -287,6 +309,7 @@ def main(argv=None):
     ap.add_argument("--barge-secs", type=float)
     ap.add_argument("--stt-streaming", choices=["on", "off"])
     ap.add_argument("--branches", choices=["A", "AB"])
+    ap.add_argument("--llm-deadline", type=float, help="ladder: first-token deadline before the local model races")
     ap.add_argument("--speculation", choices=["llm", "audio"], help="where an eager reply waits (milestone 4)")
     ap.add_argument("--label", help="suffix for the run folder, e.g. the arm name")
     ap.add_argument("--response-gap", type=float, default=0.8)

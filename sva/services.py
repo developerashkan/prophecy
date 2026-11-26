@@ -39,6 +39,24 @@ def build_stt(p: Profile):
 
 
 def build_llm(p: Profile):
+    if p.llm == "ladder":
+        # Milestone 5: an OpenAI-compatible primary (cloud, or the shaped proxy
+        # standing in for one) with a latency-triggered on-device fallback.
+        from sva.ladder import FailoverLLMService
+
+        return FailoverLLMService(
+            primary_url=p.primary_llm_url,
+            primary_key=os.environ.get("SVA_PRIMARY_LLM_KEY", "local"),
+            local_url=p.local_llm_url,
+            deadline_secs=p.llm_deadline_secs,
+            settings=FailoverLLMService.Settings(
+                model=p.primary_llm_model,
+                system_instruction=p.system_prompt,
+                max_completion_tokens=120,
+                temperature=0.0,
+                seed=7,
+            ),
+        )
     if p.llm == "anthropic":
         from pipecat.services.anthropic.llm import AnthropicLLMService
 

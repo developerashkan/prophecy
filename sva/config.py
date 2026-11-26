@@ -8,7 +8,9 @@ recorded next to its measurements so local and cloud numbers are never mixed.
 Environment variables:
     SVA_STT        deepgram | moonshine | whisper (default: deepgram if DEEPGRAM_API_KEY else moonshine)
     SVA_MOONSHINE_MODEL  tiny|base|small|medium-streaming (default: small-streaming)
-    SVA_LLM        anthropic | openai | local    (default: anthropic if ANTHROPIC_API_KEY, else local)
+    SVA_LLM        anthropic | openai | local | ladder   (default: anthropic if ANTHROPIC_API_KEY, else local)
+                   ladder: SVA_PRIMARY_LLM_URL / _MODEL / _KEY primary, on-device fallback after
+                   SVA_LLM_DEADLINE_SECS (0.8) without a first token
     SVA_TTS        cartesia | kokoro | piper     (default: cartesia if CARTESIA_API_KEY else piper)
     SVA_WHISPER_MODEL   faster-whisper model id  (default: Systran/faster-whisper-base.en)
     SVA_LOCAL_LLM_URL   OpenAI-compatible URL of the local llama.cpp server
@@ -89,6 +91,12 @@ class Profile:
     # VAD stop (needs streaming STT). Branch C (local-vs-cloud hedge) needs a
     # cloud LLM and is not built on the on-device rung.
     branches: str = "A"
+    # Milestone 5, llm="ladder": primary OpenAI-compatible endpoint (a cloud
+    # LLM, or scripts/shaped_proxy.py standing in for one) and the first-token
+    # deadline after which the on-device model races it.
+    primary_llm_url: str = "http://127.0.0.1:8090/v1"
+    primary_llm_model: str = "local"
+    llm_deadline_secs: float = 0.8
     # Milestone 3 (sequential and eager modes only).
     overlap: bool = True
     barge_secs: float = 1.0
@@ -99,6 +107,8 @@ class Profile:
     @property
     def rung(self) -> str:
         """Which rung of the fallback ladder this profile is (report, 'The stack')."""
+        if self.llm == "ladder":
+            return "ladder"  # primary LLM with on-device fallback, chosen per turn
         local = {"stt": self.stt in ("whisper", "moonshine"), "llm": self.llm == "local", "tts": self.tts in ("kokoro", "piper")}
         if all(local.values()):
             return "rung3-on-device"
@@ -135,6 +145,9 @@ def load_profile(**overrides) -> Profile:
         speculation=_env("SVA_SPECULATION", Profile.speculation),
         stt_streaming=_env("SVA_STT_STREAMING", "1") not in ("0", "false", "no"),
         branches=_env("SVA_BRANCHES", Profile.branches),
+        primary_llm_url=_env("SVA_PRIMARY_LLM_URL", Profile.primary_llm_url),
+        primary_llm_model=_env("SVA_PRIMARY_LLM_MODEL", Profile.primary_llm_model),
+        llm_deadline_secs=float(_env("SVA_LLM_DEADLINE_SECS", str(Profile.llm_deadline_secs))),
         overlap=_env("SVA_OVERLAP", "1") not in ("0", "false", "no"),
         barge_secs=float(_env("SVA_BARGE_SECS", str(Profile.barge_secs))),
         continuers=_env("SVA_CONTINUERS", "1") not in ("0", "false", "no"),
