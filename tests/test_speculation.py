@@ -71,6 +71,9 @@ class _FakeAnalyzer:
     def update_vad_start_secs(self, s):
         pass
 
+    def clear(self):
+        self.cleared = getattr(self, "cleared", 0) + 1
+
     async def analyze_end_of_turn(self):
         return self.verdicts.pop(0), None
 
@@ -124,7 +127,7 @@ def test_eager_then_confirm_commits_once_with_full_text():
     ]
     committed = [f for f in pushed if isinstance(f, TranscriptionFrame)][0]
     assert committed.text == "what time is it" and committed.finalized
-    assert svc.stats == {"eager": 1, "resumed": 0, "confirmed": 1, "empty": 0}
+    assert {k: svc.stats[k] for k in ("eager", "resumed", "confirmed", "empty")} == {"eager": 1, "resumed": 0, "confirmed": 1, "empty": 0}
 
 
 def test_resume_withdraws_speculation_and_merges_segments():

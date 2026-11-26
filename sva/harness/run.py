@@ -34,7 +34,17 @@ from pipecat.workers.runner import WorkerRunner
 from sva.config import ROOT, load_profile
 from sva.harness.corpus import CORPUS, load
 from sva.harness.load import LoadSampler
-from sva.metrics import gaps_from_stereo, per_turn, percentile, summarize
+from sva.metrics import (
+    _in_any,
+    continuer_metrics,
+    context_fidelity,
+    gaps_from_stereo,
+    overlap_metrics,
+    per_turn,
+    percentile,
+    summarize,
+    user_speech_spans,
+)
 from sva.pipeline import IN_RATE, OUT_RATE, build_task
 from sva.probe import StageObserver
 from sva.replay import ReplayTransport, SimulatedUser
@@ -49,6 +59,9 @@ async def run_once(args) -> Path:
         turn_mode=args.turn_mode,
         confirm_secs=args.confirm_secs,
         first_clause=None if args.first_clause is None else args.first_clause == "on",
+        overlap=None if args.overlap is None else args.overlap == "on",
+        continuers=None if args.continuers is None else args.continuers == "on",
+        barge_secs=args.barge_secs,
     )
     utterances = load(Path(args.corpus), tags=args.tags, limit=args.limit)
     if not utterances:
@@ -83,10 +96,25 @@ async def run_once(args) -> Path:
         finally:
             watcher.cancel()
 
-    rows = per_turn(user.turns, observer.events, user.bot_voice)
-    summary = summarize(rows)
-    if getattr(task, "sva_turn_service", None):
-        summary["turn_service_stats"] = dict(task.sva_turn_service.stats)
+    playback = getattr(task, "sva_playback", None)
+    cont_spans = list(playback.continuer_spans) if playback else []
+    # Continuer audio is not a reply: keep it out of latency and stale-audio sums.
+    reply_voice = [s for s in user.bot_voice if not _in_any(s[0], cont_spans, 0.03)]
+    rows = per_turn(user.turns, observer.events, reply_voice)
+    # Backchannels, noise and "wait" expect no reply; they are scored below.
+    summary = summarize([r for r, t in zip(rows, user.turns) if t.expects_reply])
+    turn_service = getattr(task, "sva_turn_service", None)
+    if turn_service:
+        summary["turn_service_stats"] = dict(turn_service.stats)
+    messages = []
+    for m in context.get_messages():
+        if isinstance(m, dict) and m.get("role") == "assistant":
+            c = m.get("content")
+            messages.append(c if isinstance(c, str) else " ".join(p.get("text", "") for p in c or []))
+    summary["context_fidelity"] = context_fidelity(observer.events, messages)
+    if any(t.overlap for t in user.turns):
+        summary["overlap"] = overlap_metrics(user.turns, observer.events, user.bot_voice,
+                                             turn_service.decisions if turn_service else [], cont_spans)
 
     t0 = user.t0 or 0.0
     t_end = max([t for t, _ in transport.user_tape.chunks] + [t for t, _ in transport.bot_tape.chunks] + [t0])
@@ -95,6 +123,9 @@ async def run_once(args) -> Path:
     right = transport.bot_tape.render(t0, IN_RATE, duration)
     stereo = np.stack([left, right[: len(left)]], axis=1)
     vad_gaps = gaps_from_stereo(stereo, IN_RATE)
+    user_spans = user_speech_spans(left, IN_RATE, t0)
+    summary["continuers"] = continuer_metrics(user.turns, cont_spans, user_spans,
+                                              sum(b - a for a, b in user_spans))
 
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) / f"{stamp}_{profile.rung}_{args.label or profile.turn_mode}"
@@ -164,6 +195,7 @@ def render_md(meta: dict, s: dict, rows) -> str:
         lines.append(f"| {label} | {d['n']} | {_fmt(d['p50'])} | {_fmt(d['p95'])} | {_fmt(d['p99'])} | {_fmt(d['max'])} |")
     chk = s["stereo_vad_check"]
     sp = s["speculation"]
+    lines += _overlap_md(s)
     lines += [
         "",
         f"Timeouts (no reply in time): {s['timeouts']} · false cutoffs (turn committed before the user finished): "
@@ -189,6 +221,38 @@ def render_md(meta: dict, s: dict, rows) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _overlap_md(s: dict) -> list[str]:
+    out = []
+    c = s.get("continuers") or {}
+    f = s.get("context_fidelity") or {}
+    if f.get("fidelity") is not None:
+        out += ["", f"Context fidelity (assistant messages equal the played text): {f['matching']} of "
+                    f"{max(f['replies_with_audio'], f['assistant_messages'])} = {f['fidelity']}"]
+    if c.get("count") is not None:
+        out += [f"Continuers: {c['count']} ({c['per_minute']} per minute of user speech) · on hold-pause turns "
+                f"{c['hold_pause_with_continuer']} of {c['hold_pause_turns']} · elsewhere {c['elsewhere']} · "
+                f"started over user speech {c['started_over_user_speech']}"]
+    o = s.get("overlap")
+    if o:
+        st, pa = o["stop_latency_ms"], o["pause_latency_ms"]
+        out += [
+            "",
+            f"Overlap: {o['agent_was_playing']} of {o['events']} overlaps landed while the agent was talking. "
+            f"Stop latency P50 {_fmt(st['p50'])} / P95 {_fmt(st['p95'])} ms (n={st['n']}); pause latency P50 "
+            f"{_fmt(pa['p50'])} ms. Barge-in false negatives {o['false_negatives']} "
+            f"({o['false_negative_rate']}), false positives {o['false_positives']} ({o['false_positive_rate']}), "
+            f"takeovers {o['takeovers']}.",
+            "",
+            "| Overlap | Kind | Agent talking | Decision | Correct | Pause ms | Stop ms | Resume gap ms | Takeover |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for r in o["rows"]:
+            out.append(f"| {r['id'].split('__')[0]} | {r['kind']} | {r['agent_was_playing']} | {r['decision']} | "
+                       f"{'yes' if r['correct'] else '**no**'} | {_fmt(r['pause_ms'])} | {_fmt(r['stop_ms'])} | "
+                       f"{_fmt(r['resume_gap_ms'])} | {r['takeover']} |")
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--corpus", default=str(CORPUS))
@@ -201,6 +265,9 @@ def main(argv=None):
     ap.add_argument("--turn-mode", choices=["smart_turn", "sequential", "eager"])
     ap.add_argument("--confirm-secs", type=float)
     ap.add_argument("--first-clause", choices=["on", "off"])
+    ap.add_argument("--overlap", choices=["on", "off"], help="pause-decide-resume (milestone 3)")
+    ap.add_argument("--continuers", choices=["on", "off"])
+    ap.add_argument("--barge-secs", type=float)
     ap.add_argument("--label", help="suffix for the run folder, e.g. the arm name")
     ap.add_argument("--response-gap", type=float, default=0.8)
     ap.add_argument("--reply-timeout", type=float, default=15.0)

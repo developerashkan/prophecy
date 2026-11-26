@@ -52,6 +52,13 @@ class Utterance:
     pcm: np.ndarray
     speech_end_s: float  # where speech ends inside pcm (trailing silence excluded)
     tags: list[str] = field(default_factory=list)
+    # Overlap scenarios (milestone 3): start this many seconds after the agent
+    # began answering the previous utterance, i.e. while it is still talking.
+    overlap_after: float | None = None
+    speech_start_s: float = 0.0  # where speech starts inside pcm
+    # False for backchannels, noise and "wait": no reply is expected, so the
+    # next utterance does not wait for one.
+    expects_reply: bool = True
 
 
 @dataclass
@@ -64,6 +71,9 @@ class TurnRecord:
     t_bot_onset: float | None = None
     t_bot_end: float | None = None
     timed_out: bool = False
+    t_speech_start: float | None = None
+    overlap: bool = False
+    expects_reply: bool = True
 
 
 class SimulatedUser:
@@ -117,7 +127,7 @@ class SimulatedUser:
         self.bot_voice.append((t_first, t_last, context_id))
         if self.turns:
             turn = self.turns[-1]
-            if t_first >= turn.t_speech_end:
+            if t_first >= turn.t_speech_end and (turn.expects_reply or turn.t_bot_onset is None):
                 if turn.t_bot_onset is None:
                     turn.t_bot_onset = t_first
                 turn.t_bot_end = t_last
@@ -145,9 +155,25 @@ class SimulatedUser:
     def _maybe_start_next(self, now: float) -> None:
         if self.done.is_set():
             return
+        nxt = self.utterances[self._idx] if self._idx < len(self.utterances) else None
+        if self.turns and nxt is not None and nxt.overlap_after is not None:
+            # Talk over the reply: start once the agent has been audible for
+            # overlap_after seconds in answer to the previous utterance.
+            prev = self.turns[-1]
+            if prev.t_bot_onset is None:
+                if now - prev.t_speech_end >= self.reply_timeout:
+                    prev.timed_out = True
+                else:
+                    return
+            elif now < prev.t_bot_onset + nxt.overlap_after:
+                return
+            self._start(nxt, now)
+            return
         if self.turns:
             turn = self.turns[-1]
-            answered = turn.t_bot_onset is not None
+            answered = turn.t_bot_onset is not None or (
+                not turn.expects_reply and now - turn.t_speech_end >= 1.0
+            )
             quiet = (
                 answered
                 and self.bot_last_voice is not None
@@ -168,7 +194,9 @@ class SimulatedUser:
         elif now < (self._wait_until or now):
             return
 
-        u = self.utterances[self._idx]
+        self._start(self.utterances[self._idx], now)
+
+    def _start(self, u: Utterance, now: float) -> None:
         self._idx += 1
         self._playing = u.pcm
         self._pos = 0
@@ -179,6 +207,9 @@ class SimulatedUser:
                 tags=list(u.tags),
                 t_start=now,
                 t_speech_end=now + u.speech_end_s,
+                t_speech_start=now + u.speech_start_s,
+                overlap=u.overlap_after is not None,
+                expects_reply=u.expects_reply,
             )
         )
 

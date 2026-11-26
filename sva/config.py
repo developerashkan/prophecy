@@ -17,8 +17,11 @@ Environment variables:
     SVA_ANTHROPIC_MODEL (default: claude-haiku-4-5)
     SVA_CARTESIA_VOICE  Cartesia voice id
     SVA_TURN_MODE       smart_turn | sequential | eager   (default: eager)
-    SVA_CONFIRM_SECS    silence after speech that confirms a turn (default: 0.9)
+    SVA_CONFIRM_SECS    silence after speech that confirms a turn (default: 1.2)
     SVA_FIRST_CLAUSE    1 | 0   flush the first clause of each reply to TTS early (default: 1)
+    SVA_OVERLAP         1 | 0   pause-decide-resume when the user talks over a reply (default: 1)
+    SVA_BARGE_SECS      overlap speech that counts as a barge-in (default: 1.0)
+    SVA_CONTINUERS      1 | 0   quiet "mm-hm" at mid-turn pauses (default: 1)
 """
 
 from __future__ import annotations
@@ -71,6 +74,10 @@ class Profile:
     # looks like 900 ms of silence. 0.9 s cut those off in the first smoke run.
     confirm_secs: float = 1.2
     first_clause: bool = True
+    # Milestone 3 (sequential and eager modes only).
+    overlap: bool = True
+    barge_secs: float = 1.0
+    continuers: bool = True
     system_prompt: str = SYSTEM_PROMPT
     notes: dict = field(default_factory=dict)
 
@@ -110,6 +117,9 @@ def load_profile(**overrides) -> Profile:
         turn_mode=_env("SVA_TURN_MODE", Profile.turn_mode),
         confirm_secs=float(_env("SVA_CONFIRM_SECS", str(Profile.confirm_secs))),
         first_clause=_env("SVA_FIRST_CLAUSE", "1") not in ("0", "false", "no"),
+        overlap=_env("SVA_OVERLAP", "1") not in ("0", "false", "no"),
+        barge_secs=float(_env("SVA_BARGE_SECS", str(Profile.barge_secs))),
+        continuers=_env("SVA_CONTINUERS", "1") not in ("0", "false", "no"),
     )
     for k, v in overrides.items():
         if v is not None:

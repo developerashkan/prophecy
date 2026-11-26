@@ -14,6 +14,18 @@ same prompts from real speakers and drop them in the same folder layout to
 replace it (see README).
 
     uv run python -m sva.harness.corpus            # writes corpus/en/
+    uv run python -m sva.harness.corpus overlap    # writes corpus/en_overlap/
+
+The overlap corpus (milestone 3) is a sequence of episodes. Each one asks for
+a long answer, then talks over the reply 2.5 s after it starts with one of:
+
+    barge        a real interruption, a new request ("sorry, just the short version")
+    stop         "Wait." / "Hold on.": must stop the agent, opens no turn
+    backchannel  "Mm-hmm." / "Yeah." / "Uh-huh.": must NOT stop the agent
+    noise        a cough-like noise burst: must not stop the agent
+
+plus hold_pause turns: the speaker pauses for 1 s mid-sentence after "and" /
+"maybe" / "then", the place a listener says "mm-hm".
 """
 
 from __future__ import annotations
@@ -116,6 +128,93 @@ def build(out: Path = CORPUS, seed: int = 7) -> Path:
     return out
 
 
+OVERLAP_CORPUS = ROOT / "corpus" / "en_overlap"
+
+# Long-answer prompts the overlaps cut into.
+PRIMES = [
+    "Can you tell me a short story about a lighthouse keeper?",
+    "Explain how the gears on a bicycle work.",
+    "Describe a perfect weekend trip to the mountains.",
+    "Tell me about the history of the printing press.",
+    "What are some good tips for learning to cook at home?",
+    "Explain why the sky looks blue during the day.",
+    "Tell me what life was like on an old sailing ship.",
+    "Describe how bread is made, from flour to loaf.",
+    "Tell me about the planets in our solar system.",
+    "Explain how a refrigerator keeps food cold.",
+]
+# (kind, text) talking over each prime's reply, in order.
+OVERLAPS = [
+    ("barge", "Sorry, can you just give me the short version instead?"),
+    ("backchannel", "Mm-hmm."),
+    ("noise", None),
+    ("stop", "Wait."),
+    ("backchannel", "Yeah."),
+    ("barge", "Actually, I would rather hear about the ocean."),
+    ("noise", None),
+    ("backchannel", "Uh-huh."),
+    ("barge", "Hmm, can you explain that more simply, please?"),
+    ("stop", "Hold on."),
+]
+# (first half, second half): a 1 s floor-holding pause between them.
+HOLD_PAUSES = [
+    ("So yesterday I went to the market and", "I bought apples, bread and some cheese for the weekend."),
+    ("I have been thinking about learning a new language, maybe", "Spanish or Italian, because I travel a lot."),
+    ("My plan for tomorrow is to wake up early, and then", "go for a run before work."),
+    ("The thing about my job is that", "I spend most of the day in meetings."),
+]
+OVERLAP_AFTER = 2.5
+
+
+def _cough(rng: np.random.Generator) -> np.ndarray:
+    """A cough-like burst: two short bands of filtered noise with sharp attacks."""
+    from scipy.signal import butter, sosfilt
+
+    sos = butter(4, [300, 3000], btype="band", fs=RATE, output="sos")
+    parts = []
+    for dur in (0.12, 0.09):
+        n = int(dur * RATE)
+        env = np.exp(-np.linspace(0, 6, n)) * np.minimum(1, np.linspace(0, 40, n))
+        parts += [sosfilt(sos, rng.standard_normal(n)).astype(np.float32) * env, np.zeros(int(0.08 * RATE), np.float32)]
+    x = np.concatenate(parts)
+    return x / float(np.max(np.abs(x)))
+
+
+def build_overlap(out: Path = OVERLAP_CORPUS, seed: int = 11) -> Path:
+    from kokoro_onnx import Kokoro
+
+    kokoro = Kokoro(str(MODELS / "kokoro" / "kokoro-v1.0.onnx"), str(MODELS / "kokoro" / "voices-v1.0.bin"))
+    rng = np.random.default_rng(seed)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def say(text: str, voice: str) -> np.ndarray:
+        a, sr = kokoro.create(text, voice=voice, speed=1.0, lang="en-us")
+        return _trim(_to16k(np.asarray(a, dtype=np.float32), sr), RATE)
+
+    def write(uid: str, x: np.ndarray, text: str, tags: list[str], **extra) -> dict:
+        speech_end = len(x) / RATE
+        x = np.concatenate([x, np.zeros(int(0.3 * RATE), np.float32)])
+        x = np.clip(x / max(1.0, float(np.max(np.abs(x)))) * 0.9, -1, 1)
+        sf.write(out / f"{uid}.wav", x, RATE, subtype="PCM_16")
+        return {"id": uid, "file": f"{uid}.wav", "text": text, "tags": tags,
+                "speech_end_s": round(speech_end, 3), "speech_start_s": 0.03, **extra}
+
+    manifest = []
+    for i, (a, b) in enumerate(HOLD_PAUSES):
+        voice = VOICES[i % len(VOICES)]
+        x = np.concatenate([say(a, voice), np.zeros(int(1.0 * RATE), np.float32), say(b, voice)])
+        manifest.append(write(f"hold{i}__hold_pause", x, f"{a} {b}", ["hold_pause"]))
+    for i, (prime, (kind, text)) in enumerate(zip(PRIMES, OVERLAPS)):
+        voice = VOICES[i % len(VOICES)]
+        manifest.append(write(f"ep{i}__prime", say(prime, voice), prime, ["prime"]))
+        x = _cough(rng) * 0.8 if kind == "noise" else say(text, voice)
+        manifest.append(write(f"ep{i}__{kind}", x, text or "(cough)", ["overlap", kind],
+                              overlap_after=OVERLAP_AFTER, expects_reply=kind == "barge"))
+        print(f"ep{i}: {kind}")
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return out
+
+
 def load(folder: Path = CORPUS, tags: list[str] | None = None, limit: int | None = None) -> list[Utterance]:
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     items = [m for m in manifest if not tags or set(m["tags"]) & set(tags)]
@@ -126,9 +225,13 @@ def load(folder: Path = CORPUS, tags: list[str] | None = None, limit: int | None
         x, sr = sf.read(folder / m["file"], dtype="int16")
         if sr != RATE:
             raise ValueError(f"{m['file']}: expected {RATE} Hz, got {sr}")
-        utts.append(Utterance(id=m["id"], text=m["text"], pcm=x, speech_end_s=m["speech_end_s"], tags=m["tags"]))
+        utts.append(Utterance(id=m["id"], text=m["text"], pcm=x, speech_end_s=m["speech_end_s"], tags=m["tags"],
+                              overlap_after=m.get("overlap_after"), speech_start_s=m.get("speech_start_s", 0.0),
+                              expects_reply=m.get("expects_reply", True)))
     return utts
 
 
 if __name__ == "__main__":
-    print(build())
+    import sys
+
+    print(build_overlap() if sys.argv[1:] == ["overlap"] else build())

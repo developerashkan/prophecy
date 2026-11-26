@@ -11,6 +11,11 @@
                 and confirmation releases it. Safe, and the window is hidden.
 
 ``profile.first_clause`` sends the first clause of each reply to TTS early.
+
+Milestone 3, in sequential and eager modes: ``profile.overlap`` puts a
+``PlaybackGate`` before the output so the turn service can pause, resume or
+flush the reply when the user talks over it; ``profile.continuers`` lets it play
+quiet "mm-hm" clips at mid-turn pauses.
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from pipecat.processors.aggregators.llm_response_universal import (
     LLMUserAggregatorParams,
 )
 from pipecat.processors.audio.vad_processor import VADProcessor
+from pipecat.turns.empty_user_turn import EmptyUserTurnConfig
 from pipecat.transports.base_transport import BaseTransport
 from pipecat.turns.user_stop import TurnAnalyzerUserTurnStopStrategy
 from pipecat.turns.user_turn_strategies import (
@@ -36,6 +42,8 @@ from pipecat.turns.user_turn_strategies import (
 )
 
 from sva.config import Profile
+from sva.continuers import ContinuerBank
+from sva.playback import PlaybackGate
 from sva.services import build_llm, build_stt, build_tts
 from sva.text import install_first_clause
 from sva.turns import LocalTurnService
@@ -65,21 +73,34 @@ def build_task(
         install_first_clause(tts)
 
     turn_service = None
+    playback = None
     if profile.turn_mode == "smart_turn":
         strategies = UserTurnStrategies(
             stop=[TurnAnalyzerUserTurnStopStrategy(turn_analyzer=LocalSmartTurnAnalyzerV3())]
         )
     else:
+        playback = PlaybackGate() if (profile.overlap or profile.continuers) else None
+        continuers = ContinuerBank.load(profile.piper_voice, OUT_RATE) if profile.continuers else None
         turn_service = LocalTurnService(
             turn_analyzer=LocalSmartTurnAnalyzerV3(),
             eager=profile.turn_mode == "eager",
             confirm_secs=profile.confirm_secs,
+            playback=playback,
+            # Off: a user starting over a reply interrupts it at once (Pipecat's
+            # default); the gate then only plays continuers.
+            overlap=profile.overlap,
+            barge_secs=profile.barge_secs,
+            continuers=continuers,
         )
         strategies = EagerUserTurnStrategies() if profile.turn_mode == "eager" else ExternalUserTurnStrategies()
 
     context = LLMContext()
+    # Empty turns here come from overlaps the turn service dropped on purpose
+    # (a long "mm-hmm", a bare "hold on"): staying quiet is right, so Pipecat's
+    # "please repeat that" recovery is off.
+    empty = EmptyUserTurnConfig(interrupted_prompt=None) if turn_service else EmptyUserTurnConfig()
     aggregators = LLMContextAggregatorPair(
-        context, user_params=LLMUserAggregatorParams(user_turn_strategies=strategies)
+        context, user_params=LLMUserAggregatorParams(user_turn_strategies=strategies, empty_user_turn=empty)
     )
 
     processors = [
@@ -91,6 +112,7 @@ def build_task(
         llm,
         tts,
         *(extra_processors_before_output or []),
+        *([playback] if playback else []),
         transport.output(),
         aggregators.assistant(),
     ]
@@ -108,4 +130,5 @@ def build_task(
     )
     task.sva_turn_service = turn_service  # exposed for the harness's speculation stats
     task.sva_llm = llm
+    task.sva_playback = playback
     return task, context

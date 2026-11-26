@@ -105,7 +105,9 @@ def per_turn(
                 cut_off=cut_off,
                 eager_n=sum(1 for e in events if e.kind == "eager_eot" and turn.t_start <= e.t < hi),
                 cancels_n=sum(1 for e in events if e.kind == "spec_cancel" and turn.t_start <= e.t < hi),
-                stale_ms=_overlap_ms(
+                # An overlap turn starts while the previous reply plays; that
+                # audio is the point of the scenario, not a leak.
+                stale_ms=0.0 if getattr(turn, "overlap", False) else _overlap_ms(
                     bot_voice or [], turn.t_start, min(max(t_commit or turn.t_speech_end, turn.t_speech_end), hi)
                 ),
             )
@@ -196,3 +198,175 @@ def gaps_from_stereo(
         while i < n and bot[i]:
             i += 1
     return gaps
+
+
+# --- Milestone 3: overlap and continuer metrics -------------------------------
+
+
+def _merge(spans: list[tuple], gap: float = 0.03) -> list[tuple[float, float]]:
+    out: list[list[float]] = []
+    for a, b, *_ in sorted(spans, key=lambda s: s[0]):
+        if out and a - out[-1][1] <= gap:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
+def _in_any(t: float, spans: list[tuple[float, float]], tol: float = 0.05) -> bool:
+    return any(a - tol <= t <= b + tol for a, b in spans)
+
+
+# Acceptable final decisions per overlap kind.
+EXPECTED = {
+    "barge": {"barge"},
+    "stop": {"stop_phrase", "barge"},  # stopped either way; "barge" then commits nothing (bare phrase)
+    "backchannel": {"resume", "resume_blip", "none"},
+    "noise": {"resume", "resume_blip", "none"},
+}
+FINAL = {"barge", "stop_phrase", "resume", "resume_blip"}
+
+
+def overlap_metrics(
+    turns: list[TurnRecord],
+    events: list[Event],
+    bot_voice: list[tuple],
+    decisions: list[tuple[float, str]],
+    continuer_spans: list[tuple[float, float]],
+    assistant_messages: list[str] | None = None,
+) -> dict:
+    """Per overlap event: did the agent stop, how fast, and was the decision right.
+
+    stop_ms         user speech onset -> the agent's audio actually stopped
+                    (end of the audible stretch that was playing at onset)
+    decision        barge | stop_phrase | resume | none (VAD never fired)
+    takeover        a backchannel or noise led to a new LLM reply
+    resume_gap_ms   for resumed replies, how long the agent was silent
+    """
+    events = sorted(events, key=lambda e: e.t)
+    reply_voice = [s for s in bot_voice if not _in_any(s[0], continuer_spans, 0.03)]
+    merged = _merge(reply_voice)
+    rows = []
+    for i, turn in enumerate(turns):
+        if not turn.overlap:
+            continue
+        kind = next((k for k in EXPECTED if k in turn.tags), None)
+        onset = turn.t_speech_start or turn.t_start
+        hi = turns[i + 1].t_start if i + 1 < len(turns) else math.inf
+        seg = next(((a, b) for a, b in merged if a - 0.03 <= onset <= b + 0.03), None)
+        playing = seg is not None
+        window = [(t, d) for t, d in decisions if onset - 0.1 <= t <= min(onset + 4.0, hi)]
+        finals = [(t, d) for t, d in window if d in FINAL]
+        t_dec, dec = finals[-1] if finals else (None, None)
+        paused = any(d == "pause" and t <= onset + 1.0 for t, d in window)
+        suppressed = any(d == "suppressed" for _, d in decisions if onset <= _ <= hi)
+        if dec is None:
+            dec = "none" if not paused else "pending"
+        pause_ms = round((seg[1] - onset) * 1000, 1) if seg and paused else None
+        stop_ms = None
+        if seg and dec in ("barge", "stop_phrase") and t_dec is not None:
+            # When the reply's audio ended for good: the last stretch that began
+            # before the decision (the resumed one, for a late "wait").
+            last = max((b for a, b in merged if a <= t_dec + 0.03 and b >= onset - 0.03), default=seg[1])
+            stop_ms = round((last - onset) * 1000, 1)
+        after = next((a for a, b in merged if a > (seg[1] if seg else onset) + 0.03), None)
+        resume_gap = round((after - seg[1]) * 1000, 1) if (seg and after and dec in ("resume", "resume_blip")) else None
+        takeover = any(e.kind == "llm_start" and onset <= e.t < hi for e in events) and kind in ("backchannel", "noise", "stop")
+        rows.append({
+            "id": turn.id, "kind": kind, "agent_was_playing": playing, "decision": dec, "suppressed": suppressed,
+            "correct": playing and dec in EXPECTED[kind] and not takeover,
+            "paused": paused, "pause_ms": pause_ms, "stop_ms": stop_ms, "resume_gap_ms": resume_gap,
+            "takeover": takeover,
+        })
+
+    valid = [r for r in rows if r["agent_was_playing"]]
+    should_stop = [r for r in valid if r["kind"] in ("barge", "stop")]
+    should_keep = [r for r in valid if r["kind"] in ("backchannel", "noise")]
+    stops = [r["stop_ms"] for r in should_stop if r["stop_ms"] is not None]
+    pauses = [r["pause_ms"] for r in valid if r["pause_ms"] is not None]
+    barge_only = [r["stop_ms"] for r in should_stop if r["kind"] == "barge" and r["stop_ms"] is not None]
+    phrase_only = [r["stop_ms"] for r in should_stop if r["decision"] == "stop_phrase" and r["stop_ms"] is not None]
+
+    fidelity = None
+    if assistant_messages is not None:
+        fidelity = context_fidelity(events, assistant_messages)
+
+    return {
+        "events": len(rows),
+        "agent_was_playing": len(valid),
+        "missed_scenarios": len(rows) - len(valid),
+        "stop_latency_ms": {"n": len(stops), "p50": percentile(stops, 50), "p95": percentile(stops, 95)},
+        "barge_stop_latency_ms": {"n": len(barge_only), "p50": percentile(barge_only, 50)},
+        "stop_phrase_latency_ms": {"n": len(phrase_only), "p50": percentile(phrase_only, 50)},
+        "pause_latency_ms": {"n": len(pauses), "p50": percentile(pauses, 50), "p95": percentile(pauses, 95)},
+        "false_negatives": sum(not r["correct"] for r in should_stop),
+        "false_negative_rate": round(sum(not r["correct"] for r in should_stop) / len(should_stop), 3) if should_stop else None,
+        "false_positives": sum(not r["correct"] for r in should_keep),
+        "false_positive_rate": round(sum(not r["correct"] for r in should_keep) / len(should_keep), 3) if should_keep else None,
+        "takeovers": sum(r["takeover"] for r in rows),
+        "context_fidelity": fidelity,
+        "rows": rows,
+    }
+
+
+def context_fidelity(events: list[Event], assistant_messages: list[str]) -> dict:
+    """Does each assistant message in the context equal the text that was played?
+
+    Spoken text is what left the output transport, grouped per reply (llm_start
+    boundaries). A reply that spoke nothing writes no message. The check is
+    that the context holds exactly the played sentences, in order, for every
+    reply, interrupted or not: never text the user did not hear.
+    """
+    replies: list[list[str]] = []
+    for e in sorted(events, key=lambda e: e.t):
+        if e.kind == "llm_start":
+            replies.append([])
+        elif e.kind == "spoken_text" and replies:
+            replies[-1].append(e.detail)
+    played = [" ".join(" ".join(r).split()) for r in replies if r]
+    ctx = [" ".join(m.split()) for m in assistant_messages]
+    n = min(len(played), len(ctx))
+    matches = sum(played[i] == ctx[i] for i in range(n))
+    return {
+        "replies_with_audio": len(played),
+        "assistant_messages": len(ctx),
+        "matching": matches,
+        "fidelity": round(matches / max(len(played), len(ctx)), 3) if (played or ctx) else None,
+        "mismatches": [{"played": played[i], "context": ctx[i]} for i in range(n) if played[i] != ctx[i]][:5],
+    }
+
+
+def user_speech_spans(pcm, sr: int, t0: float, frame_ms: int = 10) -> list[tuple[float, float]]:
+    """Wall-clock stretches where the user channel is active (energy VAD)."""
+    act = _active(pcm, sr, frame_ms)
+    spans, start = [], None
+    for i, on in enumerate(act):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            spans.append((t0 + start * frame_ms / 1000, t0 + i * frame_ms / 1000))
+            start = None
+    if start is not None:
+        spans.append((t0 + start * frame_ms / 1000, t0 + len(act) * frame_ms / 1000))
+    return _merge(spans, gap=0.15)
+
+
+def continuer_metrics(turns: list[TurnRecord], continuer_spans: list[tuple[float, float]],
+                      user_spans: list[tuple[float, float]], user_tape_secs: float) -> dict:
+    """How often continuers played, where, and whether any talked over the user."""
+    over_start = sum(_in_any(a, user_spans, 0.0) for a, _ in continuer_spans)
+    # The user resuming during a continuer is normal (it is cancelled then).
+    cut_by_resume = sum(any(a < u0 < b for u0, _ in user_spans) for a, b in continuer_spans)
+    per_min = round(len(continuer_spans) / (user_tape_secs / 60), 2) if user_tape_secs else None
+    hold = [t for t in turns if "hold_pause" in t.tags]
+    hold_hit = sum(any(t.t_start <= a <= t.t_speech_end for a, _ in continuer_spans) for t in hold)
+    other = len(continuer_spans) - hold_hit
+    return {
+        "count": len(continuer_spans),
+        "per_minute": per_min,
+        "hold_pause_turns": len(hold),
+        "hold_pause_with_continuer": hold_hit,
+        "elsewhere": other,
+        "started_over_user_speech": over_start,
+        "user_resumed_during_continuer": cut_by_resume,
+    }

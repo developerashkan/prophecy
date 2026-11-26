@@ -1,4 +1,4 @@
-# Speculative Voice Agent — milestones 1–2
+# Prophecy: speculative voice agent, milestones 1–3
 
 The twelve-week plan in
 [`docs/design.md`](docs/design.md).
@@ -9,6 +9,10 @@ The twelve-week plan in
   the provisional end of the user's turn and its output is held until the turn is confirmed. It
   adds a first-clause TTS flush, a tool gate (no side effects while speculating), and replies built
   only from the committed transcript. A paired replay compares it with the safe sequential arm.
+- **Milestone 3** ([MILESTONE3.md](MILESTONE3.md)): interruptions and continuers. When the user talks
+  over a reply, the agent goes silent within about 75 ms. A real interruption then stops the reply,
+  and a backchannel, cough or noise lets it resume. Only played text enters the context. A quiet
+  "mm-hmm" plays at pauses where the user is keeping the floor.
 
 | Piece | Where | What it does |
 |---|---|---|
@@ -115,6 +119,35 @@ them is what speculation buys. Each summary also reports speculations launched a
 and **stale audio**: agent audio heard before the turn was both finished and committed, which
 must be 0.
 
+## Interruptions and continuers (milestone 3)
+
+These are on by default in `sequential` and `eager` modes. Switch them with
+`--overlap on|off`, `--continuers on|off` and `--barge-secs 1.0`, or with `SVA_OVERLAP`,
+`SVA_CONTINUERS` and `SVA_BARGE_SECS`.
+
+When the user talks over a reply:
+
+| What the user did | What the agent does |
+|---|---|
+| Any sound for 60 ms, 12 dB over the noise floor | Pauses at once (stop latency ≈ 75 ms) |
+| Kept talking for 1.0 s | Barge-in: drops the rest of the reply and answers the user |
+| "Wait", "stop", "hold on" (or «صبر کن», «وایسا») | Stops, without answering |
+| Short sound: "mm-hmm", a cough | Resumes from the paused sample; the sound opens no turn |
+
+Overlap replay (10 episodes, plus floor-holding pauses for continuers):
+
+```bash
+uv run python -m sva.harness.corpus overlap
+```
+
+```bash
+uv run python -m sva.harness.run --corpus corpus/en_overlap --label m3_overlap
+```
+
+The summary adds stop and pause latency, barge-in false positives and false negatives, takeovers,
+continuer counts, and **context fidelity**: each assistant message in the context must equal the
+text that was actually played.
+
 ## Talk to it live
 
 ```bash
@@ -210,6 +243,5 @@ uv run pytest -q
 
 ## Not yet built (by design)
 
-Backchannels and interruption handling with playback-cursor truncation are milestone 3.
-Multi-branch speculation, the cloud fallback ladder, tutoring, and tone/wellbeing come
-after that. Persian STT and the Persian conversation pipeline are weeks 10–12.
+Multi-branch speculation and a VAP backchannel model in shadow mode are milestone 4. The cloud
+fallback ladder, tutoring, and tone/wellbeing come after that. Persian STT and the Persian conversation pipeline are weeks 10–12.

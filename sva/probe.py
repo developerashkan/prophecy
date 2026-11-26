@@ -21,11 +21,13 @@ from pipecat.frames.frames import (
     MetricsFrame,
     TranscriptionFrame,
     TTSAudioRawFrame,
+    TTSTextFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
     VADUserStoppedSpeakingFrame,
 )
 from pipecat.observers.base_observer import BaseObserver, FramePushed
+from pipecat.transports.base_output import BaseOutputTransport
 
 KINDS = {
     EagerTranscriptionFrame: "eager_eot",
@@ -58,6 +60,11 @@ class StageObserver(BaseObserver):
         self._seen: set[int] = set()
         self._open_replies = 0
 
+    def _spoken_text(self, data: FramePushed) -> bool:
+        """A TTS text frame leaving the output transport: text the user heard,
+        which is exactly what the assistant aggregator writes to the context."""
+        return isinstance(data.frame, TTSTextFrame) and isinstance(data.source, BaseOutputTransport)
+
     def reply_complete(self) -> bool:
         """True when every reply the LLM started has finished generating.
 
@@ -69,6 +76,10 @@ class StageObserver(BaseObserver):
 
     async def on_push_frame(self, data: FramePushed):
         frame = data.frame
+        if self._spoken_text(data):
+            # Seen earlier as the TTS pushed it; this is the hop past the output.
+            self.events.append(Event(time.perf_counter(), "spoken_text", frame.text))
+            return
         if frame.id in self._seen:
             return
         now = time.perf_counter()
